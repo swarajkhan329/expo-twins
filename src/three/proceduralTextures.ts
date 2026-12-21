@@ -926,3 +926,323 @@ export function createForLeaseStandTexture(
   tex.anisotropy = maxAnisotropy;
   return tex;
 }
+
+/** Mowed convention park lawn with alternating stripes and subtle organic turf grain */
+export function createParkLawnPBRSet(maxAnisotropy: number): PBRTextureSet {
+  const size = 512;
+  const rng = createRng(7713);
+  const [cCol, ctxCol] = makeCanvas(size, size);
+  const [cRough, ctxRough] = makeCanvas(size, size);
+  const [cBump, ctxBump] = makeCanvas(size, size);
+
+  ctxCol.fillStyle = '#5c8f47';
+  ctxCol.fillRect(0, 0, size, size);
+  ctxRough.fillStyle = '#e0e0e0';
+  ctxRough.fillRect(0, 0, size, size);
+  ctxBump.fillStyle = '#808080';
+  ctxBump.fillRect(0, 0, size, size);
+
+  // Alternating mowing stripes
+  const stripeW = size / 4;
+  for (let i = 0; i < 4; i++) {
+    ctxCol.fillStyle = i % 2 === 0 ? 'rgba(130, 184, 92, 0.22)' : 'rgba(42, 74, 30, 0.16)';
+    ctxCol.fillRect(i * stripeW, 0, stripeW, size);
+  }
+
+  // Organic grass patches
+  for (let i = 0; i < 90; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 18 + rng() * 44;
+    const grad = ctxCol.createRadialGradient(x, y, 2, x, y, r);
+    const warm = rng() > 0.45;
+    grad.addColorStop(0, warm ? 'rgba(128, 166, 76, 0.18)' : 'rgba(48, 86, 38, 0.16)');
+    grad.addColorStop(1, 'rgba(92, 143, 71, 0)');
+    ctxCol.fillStyle = grad;
+    ctxCol.beginPath();
+    ctxCol.arc(x, y, r, 0, Math.PI * 2);
+    ctxCol.fill();
+  }
+
+  // Fine blade & clover stipple
+  for (let i = 0; i < 9500; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const shade = rng();
+    if (shade > 0.65) {
+      ctxCol.fillStyle = `rgba(${108 + Math.floor(rng() * 34)}, ${154 + Math.floor(rng() * 30)}, ${68 + Math.floor(rng() * 20)}, 0.45)`;
+      ctxBump.fillStyle = 'rgba(205,205,205,0.45)';
+    } else if (shade < 0.28) {
+      ctxCol.fillStyle = `rgba(${42 + Math.floor(rng() * 24)}, ${76 + Math.floor(rng() * 24)}, ${30 + Math.floor(rng() * 14)}, 0.45)`;
+      ctxBump.fillStyle = 'rgba(65,65,65,0.45)';
+    } else {
+      ctxCol.fillStyle = 'rgba(84,132,58,0.35)';
+      ctxBump.fillStyle = 'rgba(140,140,140,0.35)';
+    }
+    const w = 1 + rng() * 2;
+    const h = 2 + rng() * 3.5;
+    ctxCol.fillRect(x, y, w, h);
+    ctxBump.fillRect(x, y, w, h);
+    const rv = 205 + Math.floor(rng() * 40);
+    ctxRough.fillStyle = `rgba(${rv},${rv},${rv},0.28)`;
+    ctxRough.fillRect(x, y, 2, 2);
+  }
+
+  const map = configureMap(cCol, true, 26, 26, maxAnisotropy);
+  const roughnessMap = configureMap(cRough, false, 26, 26, maxAnisotropy);
+  const bumpMap = configureMap(cBump, false, 26, 26, maxAnisotropy);
+  return {
+    map,
+    roughnessMap,
+    bumpMap,
+    dispose: () => {
+      map.dispose();
+      roughnessMap.dispose();
+      bumpMap.dispose();
+    },
+  };
+}
+
+/** Staggered architectural granite promenade pavers for the south outdoor plaza */
+export function createPlazaStonePBRSet(maxAnisotropy: number): PBRTextureSet {
+  const size = 512;
+  const rng = createRng(9127);
+  const [cCol, ctxCol] = makeCanvas(size, size);
+  const [cRough, ctxRough] = makeCanvas(size, size);
+  const [cBump, ctxBump] = makeCanvas(size, size);
+
+  ctxCol.fillStyle = '#aeb6bf';
+  ctxCol.fillRect(0, 0, size, size);
+  ctxRough.fillStyle = '#b4b4b4';
+  ctxRough.fillRect(0, 0, size, size);
+  ctxBump.fillStyle = '#5a5a5a';
+  ctxBump.fillRect(0, 0, size, size);
+
+  const cols = 4;
+  const rows = 4;
+  const tileW = size / cols;
+  const tileH = size / rows;
+  const gap = 3;
+
+  for (let r = 0; r < rows; r++) {
+    const offsetX = r % 2 === 0 ? 0 : tileW * 0.5;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * tileW + offsetX + gap * 0.5;
+      const y = r * tileH + gap * 0.5;
+      const w = tileW - gap;
+      const h = tileH - gap;
+      const tone = 204 + Math.floor(rng() * 22);
+      const warm = Math.floor(rng() * 8) - 2;
+      ctxCol.fillStyle = `rgb(${tone + warm}, ${tone + 1}, ${tone - warm + 3})`;
+      ctxCol.fillRect(x, y, w, h);
+
+      const rv = 122 + Math.floor(rng() * 34);
+      ctxRough.fillStyle = `rgb(${rv},${rv},${rv})`;
+      ctxRough.fillRect(x, y, w, h);
+
+      ctxBump.fillStyle = '#c8c8c8';
+      ctxBump.fillRect(x, y, w, h);
+
+      // Subtle mineral flecks per stone slab
+      for (let k = 0; k < 55; k++) {
+        const fx = x + rng() * w;
+        const fy = y + rng() * h;
+        const dark = rng() > 0.45;
+        ctxCol.fillStyle = dark ? 'rgba(95,104,116,0.22)' : 'rgba(248,250,252,0.28)';
+        ctxCol.fillRect(fx, fy, 1.5 + rng() * 2, 1.5 + rng() * 2);
+      }
+    }
+  }
+
+  const map = configureMap(cCol, true, 16, 8, maxAnisotropy);
+  const roughnessMap = configureMap(cRough, false, 16, 8, maxAnisotropy);
+  const bumpMap = configureMap(cBump, false, 16, 8, maxAnisotropy);
+  return {
+    map,
+    roughnessMap,
+    bumpMap,
+    dispose: () => {
+      map.dispose();
+      roughnessMap.dispose();
+      bumpMap.dispose();
+    },
+  };
+}
+
+/** Fine slate asphalt surface for the perimeter campus ring road */
+export function createAsphaltPBRSet(maxAnisotropy: number): PBRTextureSet {
+  const size = 256;
+  const rng = createRng(3109);
+  const [cCol, ctxCol] = makeCanvas(size, size);
+  const [cRough, ctxRough] = makeCanvas(size, size);
+  const [cBump, ctxBump] = makeCanvas(size, size);
+
+  ctxCol.fillStyle = '#474f59';
+  ctxCol.fillRect(0, 0, size, size);
+  ctxRough.fillStyle = '#d4d4d4';
+  ctxRough.fillRect(0, 0, size, size);
+  ctxBump.fillStyle = '#808080';
+  ctxBump.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 6500; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const v = 56 + Math.floor(rng() * 44);
+    ctxCol.fillStyle = `rgba(${v},${v + 3},${v + 8},0.55)`;
+    ctxCol.fillRect(x, y, 2, 2);
+    const bv = 80 + Math.floor(rng() * 110);
+    ctxBump.fillStyle = `rgba(${bv},${bv},${bv},0.5)`;
+    ctxBump.fillRect(x, y, 2, 2);
+    const rv = 190 + Math.floor(rng() * 52);
+    ctxRough.fillStyle = `rgba(${rv},${rv},${rv},0.4)`;
+    ctxRough.fillRect(x, y, 2, 2);
+  }
+
+  const map = configureMap(cCol, true, 18, 2, maxAnisotropy);
+  const roughnessMap = configureMap(cRough, false, 18, 2, maxAnisotropy);
+  const bumpMap = configureMap(cBump, false, 18, 2, maxAnisotropy);
+  return {
+    map,
+    roughnessMap,
+    bumpMap,
+    dispose: () => {
+      map.dispose();
+      roughnessMap.dispose();
+      bumpMap.dispose();
+    },
+  };
+}
+
+/** Seamless cross-wave bump map animated via UV offset for reflecting pools */
+export function createWaterBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  const twoPi = Math.PI * 2;
+  for (let y = 0; y < size; y++) {
+    const ny = (y / size) * twoPi;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / size) * twoPi;
+      const w1 = Math.sin(nx * 3 + Math.cos(ny * 2));
+      const w2 = Math.cos(ny * 4 - Math.sin(nx * 3) * 0.7);
+      const w3 = Math.sin((nx + ny) * 6) * 0.4;
+      const v = Math.floor(((w1 + w2 + w3) / 2.4 * 0.5 + 0.5) * 255);
+      const idx = (y * size + x) * 4;
+      d[idx] = v;
+      d[idx + 1] = v;
+      d[idx + 2] = v;
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return configureMap(c, false, 3.5, 1.8, maxAnisotropy);
+}
+
+/** Equirectangular sunny cerulean daylight sky with soft cumulus clouds and sun glow */
+export function createDaylightSkyTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const rng = createRng(2026);
+  const [c, ctx] = makeCanvas(w, h);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#1f64b8');
+  grad.addColorStop(0.24, '#4c96de');
+  grad.addColorStop(0.42, '#99c9f2');
+  grad.addColorStop(0.50, '#d8eaf9');
+  grad.addColorStop(0.54, '#c8e0f0');
+  grad.addColorStop(1.0, '#b9d4c0');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft solar halo aligned roughly toward southeast sky
+  const sunX = w * 0.62;
+  const sunY = h * 0.30;
+  const halo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 165);
+  halo.addColorStop(0, 'rgba(255, 253, 240, 0.95)');
+  halo.addColorStop(0.14, 'rgba(255, 246, 214, 0.55)');
+  halo.addColorStop(0.45, 'rgba(255, 244, 218, 0.16)');
+  halo.addColorStop(1, 'rgba(255, 244, 218, 0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, w, h);
+
+  // Painted wispy cumulus bands near mid-upper sky
+  for (let i = 0; i < 42; i++) {
+    const cx = rng() * w;
+    const cy = h * (0.20 + rng() * 0.24);
+    const rx = 28 + rng() * 76;
+    const ry = 8 + rng() * 18;
+    const puffs = 3 + Math.floor(rng() * 4);
+    for (let p = 0; p < puffs; p++) {
+      const px = cx + (p - puffs * 0.5) * (rx * 0.42) + (rng() - 0.5) * 14;
+      const py = cy + (rng() - 0.5) * ry * 0.6;
+      const pr = ry * (0.85 + rng() * 0.7);
+      const cg = ctx.createRadialGradient(px, py - pr * 0.25, pr * 0.1, px, py, pr * 1.45);
+      cg.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+      cg.addColorStop(0.65, 'rgba(232, 242, 252, 0.28)');
+      cg.addColorStop(1, 'rgba(220, 234, 248, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.ellipse(px, py, pr * 1.65, pr, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Crisp vertical expo banner texture for the ceremonial flagpole promenade */
+export function createBannerFlagTexture(variant: 0 | 1 | 2, hallCode: string, maxAnisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 768);
+  const palettes = [
+    { bg: '#1d4ed8', stripe: '#38bdf8', text: '#f8fafc', sub: 'INDUSTRIAL EXPO' },
+    { bg: '#0f766e', stripe: '#5eead4', text: '#f0fdfa', sub: 'SMART FACTORY' },
+    { bg: '#f8fafc', stripe: '#1d4ed8', text: '#0f172a', sub: 'OPEN STANDARD' },
+  ];
+  const p = palettes[variant];
+
+  ctx.fillStyle = p.bg;
+  ctx.fillRect(0, 0, 256, 768);
+
+  // Geometric architectural accent stripes
+  ctx.fillStyle = p.stripe;
+  ctx.fillRect(0, 0, 256, 26);
+  ctx.fillRect(0, 628, 256, 18);
+  ctx.fillRect(0, 728, 256, 40);
+
+  // Emblem diamond
+  ctx.strokeStyle = p.stripe;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(128, 110);
+  ctx.lineTo(188, 170);
+  ctx.lineTo(128, 230);
+  ctx.lineTo(68, 170);
+  ctx.closePath();
+  ctx.stroke();
+
+  ctx.fillStyle = p.text;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 44px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('PURE', 128, 336);
+  ctx.fillText('EXPO', 128, 388);
+
+  ctx.font = '700 22px "JetBrains Mono", monospace';
+  ctx.fillStyle = p.stripe === '#1d4ed8' ? '#1d4ed8' : 'rgba(255,255,255,0.88)';
+  ctx.fillText(p.sub, 128, 468);
+
+  ctx.font = '700 40px "JetBrains Mono", monospace';
+  ctx.fillStyle = p.text;
+  ctx.fillText(hallCode, 128, 548);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}

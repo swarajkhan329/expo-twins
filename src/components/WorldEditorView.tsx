@@ -93,6 +93,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   const hallSpec = HALL_SPECS[activeHall];
   const maxSliderX = Math.floor(hallSpec.width / 2 - 2);
   const maxSliderZ = Math.floor(hallSpec.depth / 2 - 2);
+  const maxPlazaZ = Math.floor(hallSpec.depth / 2 + hallSpec.plazaDepth - 3);
   const hallBooths = useMemo(() => booths.filter((b) => b.hallId === activeHall), [booths, activeHall]);
   const selectedBooth = booths.find((b) => b.id === selectedId) ?? hallBooths[0] ?? null;
   const nearestNeighbor = useMemo(() => {
@@ -370,7 +371,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
           <div className="px-4 py-3 border-b border-slate-200">
             <h2 className="text-xs font-display font-semibold text-slate-900">{t('场景层级树', 'Scene Hierarchy')}</h2>
             <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
-              {hallSpec.width}m × {hallSpec.depth}m · {t(`墙${hallSpec.height}/拱${hallSpec.crownHeight}m`, `W${hallSpec.height}/V${hallSpec.crownHeight}m`)}
+              {hallSpec.width}×{hallSpec.depth}m · {t(`拱${hallSpec.crownHeight}m + 广场${hallSpec.plazaDepth}m`, `V${hallSpec.crownHeight}m + P${hallSpec.plazaDepth}m`)}
             </p>
           </div>
           <div className="flex-1 overflow-y-auto p-2 text-xs">
@@ -574,7 +575,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     <input
                       type="number"
                       min={2}
-                      max={9}
+                      max={selectedBooth.zone === 'Outdoor Plaza' ? 15 : 10}
                       step={0.5}
                       value={selectedBooth.height}
                       onChange={(e) => onUpdateBooth(selectedBooth.id, { height: Number(e.target.value) })}
@@ -673,7 +674,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                   <input
                     type="range"
                     min={-maxSliderZ}
-                    max={maxSliderZ}
+                    max={maxPlazaZ}
                     step={0.5}
                     value={selectedBooth.posZ}
                     onChange={(e) => onUpdateBooth(selectedBooth.id, { posZ: Number(e.target.value) })}

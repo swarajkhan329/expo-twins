@@ -27,7 +27,7 @@ import { EcosystemView } from './components/EcosystemView';
 import { DocsViewer } from './components/DocsViewer';
 import { LanguageProvider, useLang } from './i18n/LanguageContext';
 
-const STORAGE_KEY = 'pureexpo_v2_arched_hall_state';
+const STORAGE_KEY = 'pureexpo_v3_park_campus_state';
 const MAX_HISTORY = 40;
 
 interface PersistedState {

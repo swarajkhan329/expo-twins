@@ -7,6 +7,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Eye, EyeOff, Grid, Layers, Move3d, Compass, ChevronDown, ChevronUp, Play, Pause } from 'lucide-react';
 import { BoothData, HALL_SPECS, HallId } from '../types/pureexpo';
 import { buildCompositeEquipment, AnimatedRig, EquipmentPBRAssets } from '../three/equipmentBuilders';
+import { buildOutdoorPark, OutdoorParkHandle } from '../three/outdoorPark';
 import {
   PBRTextureSet,
   createAcousticSlatPBRSet,
@@ -169,6 +170,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     dynamicGroup: THREE.Group;
     hallEnvGroup: THREE.Group;
     ceilingGroup: THREE.Group;
+    outdoorGroup: THREE.Group;
+    outdoorPark: OutdoorParkHandle | null;
     boothGroups: Map<string, THREE.Group>;
     pickables: THREE.Object3D[];
     rigs: Array<{ rig: AnimatedRig; boothAnimActive: boolean }>;
@@ -286,23 +289,23 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     renderer.domElement.addEventListener('webglcontextrestored', handleRestored);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xeef2f6);
-    scene.fog = new THREE.Fog(0xeef2f6, 85, 220);
+    scene.background = new THREE.Color(0xd8eaf9);
+    scene.fog = new THREE.Fog(0xd8eaf9, 160, 440);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 320);
-    camera.position.set(0, 40, 66);
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 700);
+    camera.position.set(0, 58, 134);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftGl;
     controls.dampingFactor = 0.06;
     controls.maxPolarAngle = Math.PI / 2 - 0.04;
     controls.minDistance = 8;
-    controls.maxDistance = 145;
-    controls.target.set(0, 2.0, -2);
+    controls.maxDistance = 260;
+    controls.target.set(0, 4, 14);
     controls.update();
 
     // Real TransformControls drag gizmo for World Editor
@@ -326,13 +329,14 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       const obj = transformControls.object;
       if (!obj || !obj.userData?.boothId) return;
       const boothId = String(obj.userData.boothId);
-      // Enforce grounded Y=0 and clamp to active hall footprint
+      // Enforce grounded Y=0 and clamp to active hall + south outdoor plaza footprint
       const activeSpec = HALL_SPECS[activeHallRef.current];
       const maxDragX = activeSpec.width / 2 - 2;
-      const maxDragZ = activeSpec.depth / 2 - 2;
+      const minDragZ = -(activeSpec.depth / 2 - 2);
+      const maxDragZ = activeSpec.depth / 2 + activeSpec.plazaDepth - 3;
       obj.position.y = 0;
       const posX = Math.max(-maxDragX, Math.min(maxDragX, Number(obj.position.x.toFixed(1))));
-      const posZ = Math.max(-maxDragZ, Math.min(maxDragZ, Number(obj.position.z.toFixed(1))));
+      const posZ = Math.max(minDragZ, Math.min(maxDragZ, Number(obj.position.z.toFixed(1))));
       obj.position.x = posX;
       obj.position.z = posZ;
 
@@ -345,36 +349,40 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       }
     });
 
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0xcbd5e1, 0.95);
+    const hemi = new THREE.HemisphereLight(0x90cdf4, 0x6b8e55, 1.0);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.55);
-    keyLight.position.set(42, 56, 40);
+    const keyLight = new THREE.DirectionalLight(0xfff6e5, 1.75);
+    keyLight.position.set(65, 92, 85);
     if (!isSoftGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(2048, 2048);
-      keyLight.shadow.camera.left = -60;
-      keyLight.shadow.camera.right = 60;
-      keyLight.shadow.camera.top = 48;
-      keyLight.shadow.camera.bottom = -48;
-      keyLight.shadow.camera.near = 2;
-      keyLight.shadow.camera.far = 180;
+      keyLight.shadow.camera.left = -96;
+      keyLight.shadow.camera.right = 96;
+      keyLight.shadow.camera.top = 96;
+      keyLight.shadow.camera.bottom = -96;
+      keyLight.shadow.camera.near = 10;
+      keyLight.shadow.camera.far = 290;
       keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.03;
+      keyLight.shadow.normalBias = 0.035;
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.78);
-    rimLight.position.set(-40, 26, -38);
+    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.72);
+    rimLight.position.set(-55, 34, -48);
     scene.add(rimLight);
 
     // Subtle interior atrium fill lights for metallic specular sparkle (no shadows)
-    const atriumFill1 = new THREE.PointLight(0xfff7ed, 28, 70, 1.3);
-    atriumFill1.position.set(-18, 10.5, 6);
+    const atriumFill1 = new THREE.PointLight(0xfff7ed, 36, 95, 1.25);
+    atriumFill1.position.set(-28, 11.5, 10);
     scene.add(atriumFill1);
-    const atriumFill2 = new THREE.PointLight(0xe0f2fe, 28, 70, 1.3);
-    atriumFill2.position.set(18, 10.5, -6);
+    const atriumFill2 = new THREE.PointLight(0xe0f2fe, 36, 95, 1.25);
+    atriumFill2.position.set(28, 11.5, -10);
     scene.add(atriumFill2);
+
+    const outdoorGroup = new THREE.Group();
+    outdoorGroup.name = 'outdoor-park-campus';
+    scene.add(outdoorGroup);
 
     const hallEnvGroup = new THREE.Group();
     hallEnvGroup.name = 'hall-environment';
@@ -393,9 +401,9 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
 
     // Generate paired PBR texture sets once and share across hall & booths
     const floor = createHallFloorPBRSet(maxAniso);
-    floor.map.repeat.set(16, 12);
-    floor.roughnessMap.repeat.set(16, 12);
-    floor.bumpMap.repeat.set(16, 12);
+    floor.map.repeat.set(22, 16);
+    floor.roughnessMap.repeat.set(22, 16);
+    floor.bumpMap.repeat.set(22, 16);
     const concrete = createConcreteWallPBRSet(maxAniso);
     const slat = createAcousticSlatPBRSet(maxAniso, 14, 1);
     const brushedMetal = createBrushedMetalPBRSet(maxAniso);
@@ -440,6 +448,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       dynamicGroup,
       hallEnvGroup,
       ceilingGroup,
+      outdoorGroup,
+      outdoorPark: null,
       boothGroups: new Map(),
       pickables: [],
       rigs: [],
@@ -606,7 +616,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
             const dz = (-cosY * fwd - sinY * strafe) * speed * delta;
             const hall = HALL_SPECS[activeHallRef.current];
             camera.position.x = Math.max(-hall.width / 2 + 1.5, Math.min(hall.width / 2 - 1.5, camera.position.x + dx));
-            camera.position.z = Math.max(-hall.depth / 2 + 1.5, Math.min(hall.depth / 2 - 1.5, camera.position.z + dz));
+            camera.position.z = Math.max(
+              -hall.depth / 2 + 1.5,
+              Math.min(hall.depth / 2 + hall.plazaDepth - 4, camera.position.z + dz)
+            );
           }
           camera.position.y = 1.68;
 
@@ -657,6 +670,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           cameraPresetRef.current === 'walk' ||
           camera.position.y < HALL_SPECS[activeHallRef.current].crownHeight - 0.5;
 
+        refs.outdoorPark?.update(elapsed);
+
         const runAnim = animRunningRef.current;
         for (const item of refs.rigs) {
           item.rig.update(elapsed, runAnim && item.boothAnimActive);
@@ -703,6 +718,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       skylight.dispose();
       placeholderAvailFloor.dispose();
       placeholderResvFloor.dispose();
+      sceneRefs.current?.outdoorPark?.dispose();
       renderer.dispose();
       sceneRefs.current = null;
     };
@@ -712,12 +728,17 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
-    const { hallEnvGroup, ceilingGroup, maxAniso, pbr } = refs;
+    const { hallEnvGroup, ceilingGroup, outdoorGroup, maxAniso, isSoftGl, pbr } = refs;
     while (hallEnvGroup.children.length > 0) {
       hallEnvGroup.remove(hallEnvGroup.children[0]);
     }
     while (ceilingGroup.children.length > 0) {
       ceilingGroup.remove(ceilingGroup.children[0]);
+    }
+    if (refs.outdoorPark) {
+      outdoorGroup.remove(refs.outdoorPark.group);
+      refs.outdoorPark.dispose();
+      refs.outdoorPark = null;
     }
 
     const hall = HALL_SPECS[activeHall];
@@ -728,6 +749,20 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const rise = ch - hh;
     const archY = (x: number) => hh + rise * (1 - Math.pow(x / (hw / 2), 2));
     const hallCode = activeHall === 'hall-a' ? 'A' : 'B';
+
+    // Build vast outdoor convention park, daylight sky dome, twin reflecting pools, canopy & curtain wall
+    const park = buildOutdoorPark({
+      hallWidth: hw,
+      hallDepth: hd,
+      hallWallHeight: hh,
+      hallCrownHeight: ch,
+      plazaDepth: hall.plazaDepth,
+      hallCode: `HALL ${hallCode}`,
+      maxAnisotropy: maxAniso,
+      isSoftwareGl: isSoftGl,
+    });
+    outdoorGroup.add(park.group);
+    refs.outdoorPark = park;
 
     // Helper: build downward-facing curved vault strip along Z (FrontSide normal points -Y into hall)
     const buildVaultStripGeometry = (xStart: number, xEnd: number, zStart: number, zEnd: number, segs: number, yOffset = 0) => {
@@ -774,14 +809,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     floorMesh.position.y = -0.15;
     floorMesh.receiveShadow = true;
     hallEnvGroup.add(floorMesh);
-
-    const apron = new THREE.Mesh(
-      new THREE.PlaneGeometry(280, 240),
-      new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.94, metalness: 0.0 })
-    );
-    apron.rotation.x = -Math.PI / 2;
-    apron.position.y = -0.32;
-    hallEnvGroup.add(apron);
 
     // Architectural PBR materials
     const concreteMat = new THREE.MeshStandardMaterial({
@@ -917,17 +944,17 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       eave.position.set(side * (hw / 2 - 0.24), hh - 0.24, 0);
       hallEnvGroup.add(eave);
 
-      // Structural steel columns every 12m along Z with zone wayfinding signage
+      // Structural steel columns every 14m along Z with zone wayfinding signage
       let idx = 1;
-      for (let z = -hd / 2 + 6; z <= hd / 2 - 6; z += 12) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.62, hh, 0.62), brushedSteelMat);
-        col.position.set(side * (hw / 2 - 0.34), hh / 2, z);
+      for (let z = -hd / 2 + 8; z <= hd / 2 - 8; z += 14) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.68, hh, 0.68), brushedSteelMat);
+        col.position.set(side * (hw / 2 - 0.36), hh / 2, z);
         col.castShadow = true;
         col.receiveShadow = true;
         hallEnvGroup.add(col);
 
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.75, 0.95), concreteMat);
-        plinth.position.set(side * (hw / 2 - 0.34), 0.375, z);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.8, 1.05), concreteMat);
+        plinth.position.set(side * (hw / 2 - 0.36), 0.4, z);
         hallEnvGroup.add(plinth);
 
         const signTex = createPillarWayfindingTexture(
@@ -936,10 +963,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           maxAniso
         );
         const plaque = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.52, 0.78),
+          new THREE.PlaneGeometry(0.56, 0.82),
           new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.35, metalness: 0.1 })
         );
-        plaque.position.set(side * (hw / 2 - 0.67), 3.1, z);
+        plaque.position.set(side * (hw / 2 - 0.72), 3.2, z);
         plaque.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
         hallEnvGroup.add(plaque);
         idx++;
@@ -949,16 +976,16 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     buildSideWall(1);
 
     // Back wall structural steel columns rising cleanly into the vault arch
-    for (let x = -hw / 2; x <= hw / 2; x += 12.5) {
+    for (let x = -hw / 2; x <= hw / 2; x += 14) {
       const colH = archY(x);
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.56, colH, 0.56), brushedSteelMat);
-      col.position.set(x, colH / 2, -hd / 2 + 0.28);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.62, colH, 0.62), brushedSteelMat);
+      col.position.set(x, colH / 2, -hd / 2 + 0.32);
       col.castShadow = true;
       col.receiveShadow = true;
       hallEnvGroup.add(col);
 
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.72, 0.88), concreteMat);
-      plinth.position.set(x, 0.36, -hd / 2 + 0.28);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.75, 0.95), concreteMat);
+      plinth.position.set(x, 0.375, -hd / 2 + 0.32);
       hallEnvGroup.add(plinth);
     }
 
@@ -993,8 +1020,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     hallEnvGroup.add(runnerNS);
 
     // Secondary west & east longitudinal aisle carpet strips separating flagship islands from side rows
-    for (const sx of [-22, 22]) {
-      const subRunner = new THREE.Mesh(new THREE.PlaneGeometry(hd - 14, 3.0), runnerMatNS);
+    for (const sx of [-26, 26]) {
+      const subRunner = new THREE.Mesh(new THREE.PlaneGeometry(hd - 14, 3.6), runnerMatNS);
       subRunner.rotation.x = -Math.PI / 2;
       subRunner.rotation.z = Math.PI / 2;
       subRunner.position.set(sx, 0.013, 0);
@@ -1022,16 +1049,16 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       ns.position.set(0, 0.028, 0);
       hallEnvGroup.add(ns);
 
-      for (const sx of [-22, 22]) {
-        const subAisle = new THREE.Mesh(new THREE.PlaneGeometry(3.5, hd - 14), aisleMat);
+      for (const sx of [-26, 26]) {
+        const subAisle = new THREE.Mesh(new THREE.PlaneGeometry(4.0, hd - 14), aisleMat);
         subAisle.rotation.x = -Math.PI / 2;
         subAisle.position.set(sx, 0.026, 0);
         hallEnvGroup.add(subAisle);
       }
     }
 
-    // Atrium Reception Desk at south entrance (clear of south standard rows)
-    const deskZ = 29.5;
+    // Atrium Reception Desk at south entrance foyer (clear of south standard rows & portal)
+    const deskZ = 41.0;
     const deskBase = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.14, 1.9), dadoMat);
     deskBase.position.set(0, 0.07, deskZ);
     hallEnvGroup.add(deskBase);
@@ -1157,60 +1184,60 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       }
     };
 
-    // Main arched steel truss ribs every 12m along Z (from back wall to south entrance)
+    // Main arched steel truss ribs every 14m along Z (from back wall to south entrance portal)
     const trussZPositions: number[] = [];
-    for (let z = -hd / 2 + 6; z <= hd / 2 - 6; z += 12) trussZPositions.push(z);
+    for (let z = -hd / 2 + 8; z <= hd / 2 - 8; z += 14) trussZPositions.push(z);
     for (const z of trussZPositions) {
-      addArchChord(z, 0.0, 0.34, 0.24, 24);
-      addArchChord(z, -1.05, 0.28, 0.2, 24);
+      addArchChord(z, 0.0, 0.4, 0.28, 28);
+      addArchChord(z, -1.25, 0.32, 0.22, 28);
 
       // Vertical web struts between upper & lower arch chords
-      for (let x = -hw / 2 + 4; x <= hw / 2 - 4; x += 6) {
-        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 0.14), brushedSteelMat);
-        strut.position.set(x, archY(x) - 0.525, z);
+      for (let x = -hw / 2 + 6; x <= hw / 2 - 6; x += 8) {
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 0.16), brushedSteelMat);
+        strut.position.set(x, archY(x) - 0.625, z);
         ceilingGroup.add(strut);
       }
 
       // Suspended arched linear LED chandelier bar following vault curve
-      for (let i = 1; i < 19; i++) {
-        const x1 = -hw / 2 + (hw * i) / 20;
-        const x2 = -hw / 2 + (hw * (i + 1)) / 20;
-        const y1 = archY(x1) - 1.38;
-        const y2 = archY(x2) - 1.38;
+      for (let i = 1; i < 23; i++) {
+        const x1 = -hw / 2 + (hw * i) / 24;
+        const x2 = -hw / 2 + (hw * (i + 1)) / 24;
+        const y1 = archY(x1) - 1.55;
+        const y2 = archY(x2) - 1.55;
         const dx = x2 - x1;
         const dy = y2 - y1;
         const len = Math.hypot(dx, dy);
-        const ledBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.09, 0.22), ledMat);
+        const ledBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.1, 0.24), ledMat);
         ledBar.position.set((x1 + x2) / 2, (y1 + y2) / 2, z);
         ledBar.rotation.z = Math.atan2(dy, dx);
         ceilingGroup.add(ledBar);
       }
     }
 
-    // Longitudinal steel purlins running along full 72m depth
-    for (const px of [-36, -18, 0, 18, 36]) {
-      const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, hd), brushedSteelMat);
-      purlin.position.set(px, archY(px) - 0.12, 0);
+    // Longitudinal steel purlins running along full 100m hall depth
+    for (const px of [-50, -25, 0, 25, 50]) {
+      const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, hd), brushedSteelMat);
+      purlin.position.set(px, archY(px) - 0.14, 0);
       ceilingGroup.add(purlin);
     }
 
     // Curved ceiling roof deck shell facing downward (-Y) with bright central vaulted skylight bays
-    const fullSideWest = new THREE.Mesh(buildVaultStripGeometry(-hw / 2, -22, -hd / 2, hd / 2, 10, 0.24), roofDeckMat);
-    const fullSideEast = new THREE.Mesh(buildVaultStripGeometry(22, hw / 2, -hd / 2, hd / 2, 10, 0.24), roofDeckMat);
+    const fullSideWest = new THREE.Mesh(buildVaultStripGeometry(-hw / 2, -30, -hd / 2, hd / 2, 12, 0.26), roofDeckMat);
+    const fullSideEast = new THREE.Mesh(buildVaultStripGeometry(30, hw / 2, -hd / 2, hd / 2, 12, 0.26), roofDeckMat);
     ceilingGroup.add(fullSideWest, fullSideEast);
 
-    const bayCenters = [-24, -12, 0, 12, 24];
+    const bayCenters = [-32, -16, 0, 16, 32];
     for (const bz of bayCenters) {
-      const skyGeo = buildVaultStripGeometry(-22, 22, bz - 3.6, bz + 3.6, 16, 0.2);
+      const skyGeo = buildVaultStripGeometry(-30, 30, bz - 4.8, bz + 4.8, 18, 0.22);
       ceilingGroup.add(new THREE.Mesh(skyGeo, skylightMat));
     }
     // Solid curved ribs between skylight bays across central crown
-    for (let z = -hd / 2; z < hd / 2; z += 12) {
-      const capGeo = buildVaultStripGeometry(-22, 22, z, Math.min(hd / 2, z + 2.4), 12, 0.24);
+    for (let z = -hd / 2; z < hd / 2; z += 16) {
+      const capGeo = buildVaultStripGeometry(-30, 30, z, Math.min(hd / 2, z + 3.2), 14, 0.26);
       ceilingGroup.add(new THREE.Mesh(capGeo, roofDeckMat));
     }
     ceilingGroup.add(
-      new THREE.Mesh(buildVaultStripGeometry(-22, 22, hd / 2 - 2.4, hd / 2, 12, 0.24), roofDeckMat)
+      new THREE.Mesh(buildVaultStripGeometry(-30, 30, hd / 2 - 3.2, hd / 2, 14, 0.26), roofDeckMat)
     );
   }, [activeHall, showAisles]);
 
@@ -1703,21 +1730,21 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     if (cameraPreset === 'top') {
       refs.controls.enabled = true;
       refs.cameraGoal = {
-        pos: new THREE.Vector3(0, 102, 0.01),
-        target: new THREE.Vector3(0, 0, 0),
+        pos: new THREE.Vector3(0, 168, 16),
+        target: new THREE.Vector3(0, 0, 16),
       };
     } else if (cameraPreset === 'walk') {
       refs.cameraGoal = null;
       refs.controls.enabled = false;
       const hall = HALL_SPECS[activeHall];
-      refs.camera.position.set(0, 1.68, hall.depth / 2 - 6);
+      refs.camera.position.set(0, 1.68, hall.depth / 2 + 12);
       walkStateRef.current.yaw = 0;
       walkStateRef.current.pitch = -0.02;
     } else {
       refs.controls.enabled = true;
       refs.cameraGoal = {
-        pos: new THREE.Vector3(0, 40, 66),
-        target: new THREE.Vector3(0, 2.0, -2),
+        pos: new THREE.Vector3(0, 58, 134),
+        target: new THREE.Vector3(0, 4, 14),
       };
     }
   }, [cameraPreset, activeHall]);
@@ -1786,8 +1813,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           {cameraPreset === 'walk'
             ? t('WASD / 方向键移动 · 拖拽转头 · Q/E 旋转', 'WASD / Arrows move · Drag look · Q/E turn')
             : t(
-                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · 墙${HALL_SPECS[activeHall].height}m / 拱高${HALL_SPECS[activeHall].crownHeight}m`,
-                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · Wall ${HALL_SPECS[activeHall].height}m / Vault ${HALL_SPECS[activeHall].crownHeight}m`
+                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · 拱高${HALL_SPECS[activeHall].crownHeight}m + 南广场${HALL_SPECS[activeHall].plazaDepth}m`,
+                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · Vault ${HALL_SPECS[activeHall].crownHeight}m + Plaza ${HALL_SPECS[activeHall].plazaDepth}m`
               )}
         </span>
       </div>

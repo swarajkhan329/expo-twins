@@ -22,32 +22,58 @@ export function validateHallSpatialRules(booths: BoothData[], hallId: HallId): S
 
   const halfHallW = hall.width / 2 - 1.0; // 1m wall buffer
   const halfHallD = hall.depth / 2 - 1.0;
+  const maxOutdoorZ = hall.depth / 2 + hall.plazaDepth - 2.0;
 
   for (const b of hallBooths) {
     const hw = b.width / 2;
     const hd = b.depth / 2;
+    const isOutdoor = b.zone === 'Outdoor Plaza';
 
-    if (
-      b.posX - hw < -halfHallW ||
-      b.posX + hw > halfHallW ||
-      b.posZ - hd < -halfHallD ||
-      b.posZ + hd > halfHallD
-    ) {
-      errors.push({
-        code: 'BOOTH_OUT_OF_HALL_BOUNDS',
-        severity: 'error',
-        path: `booths.${b.code}`,
-        message: `${b.code} 超出 ${hall.name} 净空边界 (${hall.width}m × ${hall.depth}m，需留 ≥1m 墙体缓冲)。`,
-      });
-    }
+    if (isOutdoor) {
+      if (
+        b.posX - hw < -halfHallW ||
+        b.posX + hw > halfHallW ||
+        b.posZ - hd < hall.depth / 2 + 4 ||
+        b.posZ + hd > maxOutdoorZ
+      ) {
+        errors.push({
+          code: 'BOOTH_OUT_OF_PLAZA_BOUNDS',
+          severity: 'error',
+          path: `booths.${b.code}`,
+          message: `${b.code} 超出南向露天装备广场边界 (z: ${hall.depth / 2 + 4}m – ${maxOutdoorZ}m)。`,
+        });
+      }
+      if (b.height > 16) {
+        errors.push({
+          code: 'OUTDOOR_HEIGHT_EXCEEDED',
+          severity: 'error',
+          path: `booths.${b.code}.height`,
+          message: `${b.code} 露天限高 ${b.height}m 超过安全上限 (16m)。`,
+        });
+      }
+    } else {
+      if (
+        b.posX - hw < -halfHallW ||
+        b.posX + hw > halfHallW ||
+        b.posZ - hd < -halfHallD ||
+        b.posZ + hd > halfHallD
+      ) {
+        errors.push({
+          code: 'BOOTH_OUT_OF_HALL_BOUNDS',
+          severity: 'error',
+          path: `booths.${b.code}`,
+          message: `${b.code} 超出 ${hall.name} 室内净空边界 (${hall.width}m × ${hall.depth}m，需留 ≥1m 墙体缓冲)。`,
+        });
+      }
 
-    if (b.height > hall.height - 1.0) {
-      errors.push({
-        code: 'BOOTH_HEIGHT_EXCEEDED',
-        severity: 'error',
-        path: `booths.${b.code}.height`,
-        message: `${b.code} 限高 ${b.height}m 超过安全净高 (${hall.height - 1}m)。`,
-      });
+      if (b.height > hall.height - 1.0) {
+        errors.push({
+          code: 'BOOTH_HEIGHT_EXCEEDED',
+          severity: 'error',
+          path: `booths.${b.code}.height`,
+          message: `${b.code} 限高 ${b.height}m 超过安全净高 (${hall.height - 1}m)。`,
+        });
+      }
     }
 
     // Check exhibitor local equipment offset stays within footprint
@@ -117,7 +143,7 @@ export function buildSceneSchemaJSON(booths: BoothData[], hallId: HallId) {
     },
     bounds: {
       min: [-hall.width / 2, 0, -hall.depth / 2],
-      max: [hall.width / 2, hall.crownHeight, hall.depth / 2],
+      max: [hall.width / 2, hall.crownHeight, hall.depth / 2 + hall.plazaDepth],
     },
     nodes: hallBooths.map((b) => ({
       nodeId: b.id,

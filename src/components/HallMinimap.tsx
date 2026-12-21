@@ -29,23 +29,26 @@ export const HallMinimap: React.FC<HallMinimapProps> = ({
   const hall = HALL_SPECS[hallId];
   const hallBooths = booths.filter((b) => b.hallId === hallId);
 
+  const totalDepth = hall.depth + hall.plazaDepth;
+  const minZ = -hall.depth / 2;
+  const maxZ = hall.depth / 2 + hall.plazaDepth;
   const svgW = 196;
-  const svgH = Math.round((hall.depth / hall.width) * svgW);
-  const pad = 10;
+  const svgH = Math.round((totalDepth / hall.width) * svgW);
+  const pad = 8;
 
   const toX = (wx: number) => pad + ((wx + hall.width / 2) / hall.width) * (svgW - pad * 2);
-  const toY = (wz: number) => pad + ((wz + hall.depth / 2) / hall.depth) * (svgH - pad * 2);
+  const toY = (wz: number) => pad + ((wz - minZ) / totalDepth) * (svgH - pad * 2);
   const toW = (mw: number) => (mw / hall.width) * (svgW - pad * 2);
-  const toH = (md: number) => (md / hall.depth) * (svgH - pad * 2);
+  const toH = (md: number) => (md / totalDepth) * (svgH - pad * 2);
 
   const handleMapClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - rect.left) / rect.width) * svgW;
     const py = ((e.clientY - rect.top) / rect.height) * svgH;
     const wx = ((px - pad) / (svgW - pad * 2)) * hall.width - hall.width / 2;
-    const wz = ((py - pad) / (svgH - pad * 2)) * hall.depth - hall.depth / 2;
+    const wz = ((py - pad) / (svgH - pad * 2)) * totalDepth + minZ;
     const clampedX = Math.max(-hall.width / 2 + 2, Math.min(hall.width / 2 - 2, wx));
-    const clampedZ = Math.max(-hall.depth / 2 + 2, Math.min(hall.depth / 2 - 2, wz));
+    const clampedZ = Math.max(minZ + 2, Math.min(maxZ - 2, wz));
     onTeleport(clampedX, clampedZ);
   };
 
@@ -77,36 +80,78 @@ export const HallMinimap: React.FC<HallMinimapProps> = ({
           className="w-full h-auto block cursor-crosshair rounded bg-[#F1F5F9] border border-slate-200"
           onClick={handleMapClick}
           role="img"
-          aria-label={t('展厅平面导航地图，点击任意位置传送', 'Interactive hall minimap, click to teleport')}
+          aria-label={t('展厅与南广场平面导航地图，点击任意位置传送', 'Interactive hall and outdoor plaza minimap, click to teleport')}
         >
+          {/* Indoor hall footprint */}
+          <rect
+            x={pad}
+            y={toY(-hall.depth / 2)}
+            width={svgW - pad * 2}
+            height={toH(hall.depth)}
+            fill="#F1F5F9"
+            stroke="#CBD5E1"
+            strokeWidth={0.8}
+          />
+          {/* South outdoor granite plaza footprint */}
+          <rect
+            x={pad}
+            y={toY(hall.depth / 2)}
+            width={svgW - pad * 2}
+            height={toH(hall.plazaDepth)}
+            fill="#E5ECE6"
+            stroke="#94A3B8"
+            strokeWidth={0.8}
+            strokeDasharray="2 1.5"
+          />
           {/* Main & secondary aisles */}
           <rect
             x={pad}
-            y={toY(-2.6)}
+            y={toY(-2.8)}
             width={svgW - pad * 2}
-            height={toH(5.2)}
+            height={toH(5.6)}
             fill="#E2E8F0"
           />
           <rect
-            x={toX(-2.6)}
-            y={pad}
-            width={toW(5.2)}
-            height={svgH - pad * 2}
+            x={toX(-2.8)}
+            y={toY(-hall.depth / 2)}
+            width={toW(5.6)}
+            height={toH(hall.depth + hall.plazaDepth)}
             fill="#E2E8F0"
           />
           <rect
-            x={toX(-23.5)}
-            y={toY(-29)}
-            width={toW(3.0)}
-            height={toH(58)}
+            x={toX(-27.8)}
+            y={toY(-42)}
+            width={toW(3.6)}
+            height={toH(84)}
             fill="#E2E8F0"
           />
           <rect
-            x={toX(20.5)}
-            y={toY(-29)}
-            width={toW(3.0)}
-            height={toH(58)}
+            x={toX(24.2)}
+            y={toY(-42)}
+            width={toW(3.6)}
+            height={toH(84)}
             fill="#E2E8F0"
+          />
+          {/* Twin reflecting pools on south plaza */}
+          <rect
+            x={toX(-53)}
+            y={toY(hall.depth / 2 + 13)}
+            width={toW(22)}
+            height={toH(10)}
+            rx={1.5}
+            fill="#93C5FD"
+            stroke="#2563EB"
+            strokeWidth={0.6}
+          />
+          <rect
+            x={toX(31)}
+            y={toY(hall.depth / 2 + 13)}
+            width={toW(22)}
+            height={toH(10)}
+            rx={1.5}
+            fill="#93C5FD"
+            stroke="#2563EB"
+            strokeWidth={0.6}
           />
 
           {/* Booth footprints */}
@@ -147,7 +192,7 @@ export const HallMinimap: React.FC<HallMinimapProps> = ({
                   onSelectBooth(b.id);
                   onTeleport(
                     Math.max(-hall.width / 2 + 2, Math.min(hall.width / 2 - 2, tx)),
-                    Math.max(-hall.depth / 2 + 2, Math.min(hall.depth / 2 - 2, tz)),
+                    Math.max(minZ + 2, Math.min(maxZ - 2, tz)),
                     yawToBooth
                   );
                 }}
