@@ -4,8 +4,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Eye, EyeOff, Grid, Layers, Move3d, Compass, ChevronDown, ChevronUp, Play, Pause } from 'lucide-react';
-import { BoothData, HALL_SPECS, HallId } from '../types/pureexpo';
+import { Eye, EyeOff, Grid, Layers, Move3d, Compass, ChevronDown, ChevronUp, Play, Pause, Scan } from 'lucide-react';
+import { BoothData, HALL_SPECS, HallId, HallSpec } from '../types/pureexpo';
 import { buildCompositeEquipment, AnimatedRig, EquipmentPBRAssets } from '../three/equipmentBuilders';
 import { buildOutdoorPark, OutdoorParkHandle } from '../three/outdoorPark';
 import {
@@ -24,6 +24,7 @@ import {
   createHazardTapeTexture,
   createPillarWayfindingTexture,
   createPlaceholderFloorTexture,
+  createPlanLabelTexture,
   createPowderCoatBump,
   createScreenTexture,
   createSkylightTexture,
@@ -60,6 +61,9 @@ export interface TeleportRequest {
 interface ExhibitionScene3DProps {
   booths: BoothData[];
   activeHall: HallId;
+  hallSpecs?: Record<HallId, HallSpec>;
+  multiHallMode?: boolean;
+  onToggleMultiHall?: () => void;
   onChangeHall?: (hall: HallId) => void;
   selectedBoothId: string | null;
   onSelectBooth: (boothId: string) => void;
@@ -74,6 +78,7 @@ interface ExhibitionScene3DProps {
   onGlbMeasured?: (m: GlbBoundsMeasurement | null) => void;
   teleportTarget?: TeleportRequest | null;
   onCameraPoseChange?: (pose: { x: number; z: number; yaw: number }) => void;
+  onOpenAR?: () => void;
 }
 
 const isSoftwareWebGL = () => {
@@ -96,6 +101,9 @@ const _vec3B = new THREE.Vector3();
 export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   booths,
   activeHall,
+  hallSpecs,
+  multiHallMode = false,
+  onToggleMultiHall,
   onChangeHall,
   selectedBoothId,
   onSelectBooth,
@@ -110,7 +118,9 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   onGlbMeasured,
   teleportTarget = null,
   onCameraPoseChange,
+  onOpenAR,
 }) => {
+  const effectiveHallSpecs = hallSpecs ?? HALL_SPECS;
   const { t } = useLang();
   const mountRef = useRef<HTMLDivElement>(null);
   const [showBounds, setShowBounds] = useState(mode === 'editor');
@@ -147,6 +157,15 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   const activeHallRef = useRef(activeHall);
   activeHallRef.current = activeHall;
 
+  const onChangeHallRef = useRef(onChangeHall);
+  onChangeHallRef.current = onChangeHall;
+
+  const hallSpecsRef = useRef(effectiveHallSpecs);
+  hallSpecsRef.current = effectiveHallSpecs;
+
+  const multiHallModeRef = useRef(multiHallMode);
+  multiHallModeRef.current = multiHallMode;
+
   // First-person walkthrough state
   const walkStateRef = useRef({
     yaw: 0,
@@ -168,10 +187,12 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     controls: OrbitControls;
     transformControls: TransformControls;
     dynamicGroup: THREE.Group;
+    planOverlayGroup: THREE.Group;
     hallEnvGroup: THREE.Group;
     ceilingGroup: THREE.Group;
     outdoorGroup: THREE.Group;
-    outdoorPark: OutdoorParkHandle | null;
+    outdoorParks: OutdoorParkHandle[];
+    planTextures: THREE.CanvasTexture[];
     boothGroups: Map<string, THREE.Group>;
     pickables: THREE.Object3D[];
     rigs: Array<{ rig: AnimatedRig; boothAnimActive: boolean }>;
@@ -289,14 +310,14 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     renderer.domElement.addEventListener('webglcontextrestored', handleRestored);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xd8eaf9);
-    scene.fog = new THREE.Fog(0xd8eaf9, 160, 440);
+    scene.background = new THREE.Color(0xdcebf7);
+    scene.fog = new THREE.Fog(0xdcebf7, 260, 760);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 700);
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 1400);
     camera.position.set(0, 58, 134);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -304,7 +325,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     controls.dampingFactor = 0.06;
     controls.maxPolarAngle = Math.PI / 2 - 0.04;
     controls.minDistance = 8;
-    controls.maxDistance = 260;
+    controls.maxDistance = 500;
     controls.target.set(0, 4, 14);
     controls.update();
 
@@ -329,19 +350,22 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       const obj = transformControls.object;
       if (!obj || !obj.userData?.boothId) return;
       const boothId = String(obj.userData.boothId);
-      // Enforce grounded Y=0 and clamp to active hall + south outdoor plaza footprint
-      const activeSpec = HALL_SPECS[activeHallRef.current];
-      const maxDragX = activeSpec.width / 2 - 2;
-      const minDragZ = -(activeSpec.depth / 2 - 2);
-      const maxDragZ = activeSpec.depth / 2 + activeSpec.plazaDepth - 3;
+      const boothHallId = (obj.userData.hallId as HallId) || activeHallRef.current;
+      const originX = Number(obj.userData.originX ?? 0);
+      const originZ = Number(obj.userData.originZ ?? 0);
+      // Enforce grounded Y=0 and clamp to owning hall + south outdoor plaza footprint
+      const spec = hallSpecsRef.current[boothHallId];
+      const maxDragX = spec.width / 2 - 2;
+      const minDragZ = -(spec.depth / 2 - 2);
+      const maxDragZ = spec.depth / 2 + spec.plazaDepth - 3;
       obj.position.y = 0;
-      const posX = Math.max(-maxDragX, Math.min(maxDragX, Number(obj.position.x.toFixed(1))));
-      const posZ = Math.max(minDragZ, Math.min(maxDragZ, Number(obj.position.z.toFixed(1))));
-      obj.position.x = posX;
-      obj.position.z = posZ;
+      const localX = Math.max(-maxDragX, Math.min(maxDragX, Number((obj.position.x - originX).toFixed(1))));
+      const localZ = Math.max(minDragZ, Math.min(maxDragZ, Number((obj.position.z - originZ).toFixed(1))));
+      obj.position.x = originX + localX;
+      obj.position.z = originZ + localZ;
 
       if (transformControls.mode === 'translate') {
-        onDragTransformRef.current?.(boothId, { posX, posZ });
+        onDragTransformRef.current?.(boothId, { posX: localX, posZ: localZ });
       } else if (transformControls.mode === 'rotate') {
         const rawDeg = (obj.rotation.y * 180) / Math.PI;
         const normalizedDeg = ((Math.round(rawDeg) % 360) + 360) % 360;
@@ -396,6 +420,11 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     dynamicGroup.name = 'dynamic-booths';
     scene.add(dynamicGroup);
 
+    const planOverlayGroup = new THREE.Group();
+    planOverlayGroup.name = 'plan-view-labels';
+    planOverlayGroup.visible = false;
+    scene.add(planOverlayGroup);
+
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const shadowTex = createContactShadowTexture();
 
@@ -446,10 +475,12 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       controls,
       transformControls,
       dynamicGroup,
+      planOverlayGroup,
       hallEnvGroup,
       ceilingGroup,
       outdoorGroup,
-      outdoorPark: null,
+      outdoorParks: [],
+      planTextures: [],
       boothGroups: new Map(),
       pickables: [],
       rigs: [],
@@ -497,6 +528,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           obj = obj.parent;
         }
         if (obj?.userData?.boothId) {
+          const hitHallId = obj.userData.hallId as HallId | undefined;
+          if (hitHallId && hitHallId !== activeHallRef.current) {
+            onChangeHallRef.current?.(hitHallId);
+          }
           onSelectBoothRef.current(String(obj.userData.boothId));
         }
       }
@@ -614,12 +649,30 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
             const cosY = Math.cos(ws.yaw);
             const dx = (-sinY * fwd + cosY * strafe) * speed * delta;
             const dz = (-cosY * fwd - sinY * strafe) * speed * delta;
-            const hall = HALL_SPECS[activeHallRef.current];
-            camera.position.x = Math.max(-hall.width / 2 + 1.5, Math.min(hall.width / 2 - 1.5, camera.position.x + dx));
-            camera.position.z = Math.max(
-              -hall.depth / 2 + 1.5,
-              Math.min(hall.depth / 2 + hall.plazaDepth - 4, camera.position.z + dz)
-            );
+            const specs = hallSpecsRef.current;
+            if (multiHallModeRef.current) {
+              let minX = Infinity;
+              let maxX = -Infinity;
+              let minZ = Infinity;
+              let maxZ = -Infinity;
+              for (const hid of ['hall-a', 'hall-b'] as HallId[]) {
+                const h = specs[hid];
+                if (!h.enabled) continue;
+                minX = Math.min(minX, h.originX - h.width / 2);
+                maxX = Math.max(maxX, h.originX + h.width / 2);
+                minZ = Math.min(minZ, h.originZ - h.depth / 2);
+                maxZ = Math.max(maxZ, h.originZ + h.depth / 2 + h.plazaDepth);
+              }
+              camera.position.x = Math.max(minX + 1.5, Math.min(maxX - 1.5, camera.position.x + dx));
+              camera.position.z = Math.max(minZ + 1.5, Math.min(maxZ - 4, camera.position.z + dz));
+            } else {
+              const hall = specs[activeHallRef.current];
+              camera.position.x = Math.max(-hall.width / 2 + 1.5, Math.min(hall.width / 2 - 1.5, camera.position.x + dx));
+              camera.position.z = Math.max(
+                -hall.depth / 2 + 1.5,
+                Math.min(hall.depth / 2 + hall.plazaDepth - 4, camera.position.z + dz)
+              );
+            }
           }
           camera.position.y = 1.68;
 
@@ -666,11 +719,17 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         }
 
         // Architectural cutaway: show full barrel-vault roof trusses & skylights inside/under crown height
+        const activeCrown = hallSpecsRef.current[activeHallRef.current].crownHeight;
         refs.ceilingGroup.visible =
           cameraPresetRef.current === 'walk' ||
-          camera.position.y < HALL_SPECS[activeHallRef.current].crownHeight - 0.5;
+          camera.position.y < activeCrown - 0.5;
 
-        refs.outdoorPark?.update(elapsed);
+        // Top-down Plan View: show crisp north-up exhibitor name & icon roof placards
+        refs.planOverlayGroup.visible = cameraPresetRef.current === 'top' || camera.position.y > 108;
+
+        for (const p of refs.outdoorParks) {
+          p.update(elapsed);
+        }
 
         const runAnim = animRunningRef.current;
         for (const item of refs.rigs) {
@@ -718,13 +777,16 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       skylight.dispose();
       placeholderAvailFloor.dispose();
       placeholderResvFloor.dispose();
-      sceneRefs.current?.outdoorPark?.dispose();
+      if (sceneRefs.current) {
+        for (const p of sceneRefs.current.outdoorParks) p.dispose();
+        for (const tx of sceneRefs.current.planTextures) tx.dispose();
+      }
       renderer.dispose();
       sceneRefs.current = null;
     };
   }, []);
 
-  // Build static architectural hall shell with paired PBR textures & overhead cutaway roof
+  // Build static architectural hall shell(s) with paired PBR textures, glazed concourse bridge & cutaway roof
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
@@ -735,64 +797,88 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     while (ceilingGroup.children.length > 0) {
       ceilingGroup.remove(ceilingGroup.children[0]);
     }
-    if (refs.outdoorPark) {
-      outdoorGroup.remove(refs.outdoorPark.group);
-      refs.outdoorPark.dispose();
-      refs.outdoorPark = null;
+    for (const oldPark of refs.outdoorParks) {
+      outdoorGroup.remove(oldPark.group);
+      oldPark.dispose();
     }
+    refs.outdoorParks = [];
 
-    const hall = HALL_SPECS[activeHall];
-    const hw = hall.width;
-    const hd = hall.depth;
-    const hh = hall.height;
-    const ch = hall.crownHeight;
-    const rise = ch - hh;
-    const archY = (x: number) => hh + rise * (1 - Math.pow(x / (hw / 2), 2));
-    const hallCode = activeHall === 'hall-a' ? 'A' : 'B';
+    const visibleHallIds: HallId[] = multiHallMode
+      ? (['hall-a', 'hall-b'] as HallId[]).filter((id) => effectiveHallSpecs[id].enabled)
+      : [activeHall];
 
-    // Build vast outdoor convention park, daylight sky dome, twin reflecting pools, canopy & curtain wall
-    const park = buildOutdoorPark({
-      hallWidth: hw,
-      hallDepth: hd,
-      hallWallHeight: hh,
-      hallCrownHeight: ch,
-      plazaDepth: hall.plazaDepth,
-      hallCode: `HALL ${hallCode}`,
-      maxAnisotropy: maxAniso,
-      isSoftwareGl: isSoftGl,
-    });
-    outdoorGroup.add(park.group);
-    refs.outdoorPark = park;
+    const buildSingleHallAt = (
+      hid: HallId,
+      ox: number,
+      oz: number,
+      includeLandscape: boolean,
+      includeRingRoad: boolean
+    ) => {
+      const hall = effectiveHallSpecs[hid];
+      const hw = hall.width;
+      const hd = hall.depth;
+      const hh = hall.height;
+      const ch = hall.crownHeight;
+      const rise = ch - hh;
+      const archY = (x: number) => hh + rise * (1 - Math.pow(x / (hw / 2), 2));
+      const hallCode = hid === 'hall-a' ? 'A' : 'B';
 
-    // Helper: build downward-facing curved vault strip along Z (FrontSide normal points -Y into hall)
-    const buildVaultStripGeometry = (xStart: number, xEnd: number, zStart: number, zEnd: number, segs: number, yOffset = 0) => {
-      const positions: number[] = [];
-      const uvs: number[] = [];
-      const indices: number[] = [];
-      for (let i = 0; i <= segs; i++) {
-        const tSeg = i / segs;
-        const x = xStart + (xEnd - xStart) * tSeg;
-        const y = archY(x) + yOffset;
-        positions.push(x, y, zStart);
-        uvs.push(tSeg, 0);
-        positions.push(x, y, zEnd);
-        uvs.push(tSeg, 1);
-      }
-      for (let i = 0; i < segs; i++) {
-        const v0 = i * 2;
-        const v1 = v0 + 2;
-        const v2 = v0 + 1;
-        const v3 = v0 + 3;
-        // Cross product (v1 - v0) × (v2 - v0) has negative Y -> faces inward/downward
-        indices.push(v0, v1, v2, v1, v3, v2);
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-      return geo;
-    };
+      const hallRoot = new THREE.Group();
+      hallRoot.position.set(ox, 0, oz);
+      hallEnvGroup.add(hallRoot);
+
+      const ceilRoot = new THREE.Group();
+      ceilRoot.position.set(ox, 0, oz);
+      ceilingGroup.add(ceilRoot);
+
+      // Build outdoor convention park, daylight sky dome (first enabled hall), twin reflecting pools, canopy & curtain wall
+      const park = buildOutdoorPark({
+        hallWidth: hw,
+        hallDepth: hd,
+        hallWallHeight: hh,
+        hallCrownHeight: ch,
+        plazaDepth: hall.plazaDepth,
+        hallCode: `HALL ${hallCode}`,
+        maxAnisotropy: maxAniso,
+        isSoftwareGl: isSoftGl,
+        includeLandscape,
+        includeRingRoad,
+      });
+      park.group.position.set(ox, 0, oz);
+      outdoorGroup.add(park.group);
+      refs.outdoorParks.push(park);
+
+      const hallEnvLocal = hallRoot;
+      const ceilingLocal = ceilRoot;
+
+      // Helper: build downward-facing curved vault strip along Z (FrontSide normal points -Y into hall)
+      const buildVaultStripGeometry = (xStart: number, xEnd: number, zStart: number, zEnd: number, segs: number, yOffset = 0) => {
+        const positions: number[] = [];
+        const uvs: number[] = [];
+        const indices: number[] = [];
+        for (let i = 0; i <= segs; i++) {
+          const tSeg = i / segs;
+          const x = xStart + (xEnd - xStart) * tSeg;
+          const y = archY(x) + yOffset;
+          positions.push(x, y, zStart);
+          uvs.push(tSeg, 0);
+          positions.push(x, y, zEnd);
+          uvs.push(tSeg, 1);
+        }
+        for (let i = 0; i < segs; i++) {
+          const v0 = i * 2;
+          const v1 = v0 + 2;
+          const v2 = v0 + 1;
+          const v3 = v0 + 3;
+          indices.push(v0, v1, v2, v1, v3, v2);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+      };
 
     // Polished terrazzo / epoxy hall floor (roughnessMap drives matte grout vs glossy slab)
     const floorMesh = new THREE.Mesh(
@@ -808,7 +894,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     );
     floorMesh.position.y = -0.15;
     floorMesh.receiveShadow = true;
-    hallEnvGroup.add(floorMesh);
+    hallEnvLocal.add(floorMesh);
 
     // Architectural PBR materials
     const concreteMat = new THREE.MeshStandardMaterial({
@@ -880,20 +966,20 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const backWall = new THREE.Mesh(gableGeo, concreteMat);
     backWall.position.set(0, 0, -hd / 2);
     backWall.receiveShadow = true;
-    hallEnvGroup.add(backWall);
+    hallEnvLocal.add(backWall);
 
     // Subtle exterior shell backing behind gable wall so no thin edges show
     const backWallBacking = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, 0.5), concreteMat);
     backWallBacking.position.set(0, hh / 2, -hd / 2 - 0.3);
-    hallEnvGroup.add(backWallBacking);
+    hallEnvLocal.add(backWallBacking);
 
     const backDado = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.75, 0.14), dadoMat);
     backDado.position.set(0, 0.375, -hd / 2 + 0.06);
-    hallEnvGroup.add(backDado);
+    hallEnvLocal.add(backDado);
 
     const logoFrame = new THREE.Mesh(new THREE.BoxGeometry(28.6, 7.5, 0.18), brushedSteelMat);
     logoFrame.position.set(0, 5.6, -hd / 2 + 0.08);
-    hallEnvGroup.add(logoFrame);
+    hallEnvLocal.add(logoFrame);
 
     const logoTex = createHallWallLogoTexture(hall.name, hall.subtitle, maxAniso);
     const logoBoard = new THREE.Mesh(
@@ -908,14 +994,14 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       })
     );
     logoBoard.position.set(0, 5.6, -hd / 2 + 0.19);
-    hallEnvGroup.add(logoBoard);
+    hallEnvLocal.add(logoBoard);
 
     // Arched transom accent lights on back gable above logo
     for (const ax of [-22, 0, 22]) {
       const archWinH = Math.max(0.9, archY(ax) - 10.6);
       const transom = new THREE.Mesh(new THREE.PlaneGeometry(16, archWinH), clerestoryMat);
       transom.position.set(ax, 10.2 + archWinH / 2, -hd / 2 + 0.05);
-      hallEnvGroup.add(transom);
+      hallEnvLocal.add(transom);
     }
 
     // Side walls (10m tall: concrete base + acoustic slatted oak + upper clerestory daylight ribbon)
@@ -924,25 +1010,25 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, hh, hd), concreteMat);
       base.position.set(wx, hh / 2, 0);
       base.receiveShadow = true;
-      hallEnvGroup.add(base);
+      hallEnvLocal.add(base);
 
       const dado = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.7, hd), dadoMat);
       dado.position.set(side * (hw / 2 - 0.04), 0.35, 0);
-      hallEnvGroup.add(dado);
+      hallEnvLocal.add(dado);
 
       const slatPanel = new THREE.Mesh(new THREE.BoxGeometry(0.14, 6.2, hd - 2), slatMat);
       slatPanel.position.set(side * (hw / 2 - 0.04), 3.7, 0);
       slatPanel.receiveShadow = true;
-      hallEnvGroup.add(slatPanel);
+      hallEnvLocal.add(slatPanel);
 
       const clerestory = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.0, hd - 2), clerestoryMat);
       clerestory.position.set(side * (hw / 2 - 0.04), 8.4, 0);
-      hallEnvGroup.add(clerestory);
+      hallEnvLocal.add(clerestory);
 
       // Perimeter steel eave beam at top of 10m side wall (vault arch spring line)
       const eave = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.52, hd), brushedSteelMat);
       eave.position.set(side * (hw / 2 - 0.24), hh - 0.24, 0);
-      hallEnvGroup.add(eave);
+      hallEnvLocal.add(eave);
 
       // Structural steel columns every 14m along Z with zone wayfinding signage
       let idx = 1;
@@ -951,11 +1037,11 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         col.position.set(side * (hw / 2 - 0.36), hh / 2, z);
         col.castShadow = true;
         col.receiveShadow = true;
-        hallEnvGroup.add(col);
+        hallEnvLocal.add(col);
 
         const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.8, 1.05), concreteMat);
         plinth.position.set(side * (hw / 2 - 0.36), 0.4, z);
-        hallEnvGroup.add(plinth);
+        hallEnvLocal.add(plinth);
 
         const signTex = createPillarWayfindingTexture(
           `${hallCode}${idx}`,
@@ -968,7 +1054,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         );
         plaque.position.set(side * (hw / 2 - 0.72), 3.2, z);
         plaque.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-        hallEnvGroup.add(plaque);
+        hallEnvLocal.add(plaque);
         idx++;
       }
     };
@@ -982,11 +1068,11 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       col.position.set(x, colH / 2, -hd / 2 + 0.32);
       col.castShadow = true;
       col.receiveShadow = true;
-      hallEnvGroup.add(col);
+      hallEnvLocal.add(col);
 
       const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.75, 0.95), concreteMat);
       plinth.position.set(x, 0.375, -hd / 2 + 0.32);
-      hallEnvGroup.add(plinth);
+      hallEnvLocal.add(plinth);
     }
 
     // Trade-show woven charcoal main aisle carpet runners
@@ -1002,7 +1088,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     runnerEW.rotation.x = -Math.PI / 2;
     runnerEW.position.set(0, 0.014, 0);
     runnerEW.receiveShadow = true;
-    hallEnvGroup.add(runnerEW);
+    hallEnvLocal.add(runnerEW);
 
     const runnerMatNS = new THREE.MeshStandardMaterial({
       map: pbr.aisleNS,
@@ -1017,7 +1103,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     runnerNS.rotation.z = Math.PI / 2;
     runnerNS.position.set(0, 0.016, 0);
     runnerNS.receiveShadow = true;
-    hallEnvGroup.add(runnerNS);
+    hallEnvLocal.add(runnerNS);
 
     // Secondary west & east longitudinal aisle carpet strips separating flagship islands from side rows
     for (const sx of [-26, 26]) {
@@ -1026,7 +1112,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       subRunner.rotation.z = Math.PI / 2;
       subRunner.position.set(sx, 0.013, 0);
       subRunner.receiveShadow = true;
-      hallEnvGroup.add(subRunner);
+      hallEnvLocal.add(subRunner);
     }
 
     // Optional green aisle safety overlay in editor mode
@@ -1042,18 +1128,18 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       const ew = new THREE.Mesh(new THREE.PlaneGeometry(hw - 2, 5.6), aisleMat);
       ew.rotation.x = -Math.PI / 2;
       ew.position.set(0, 0.028, 0);
-      hallEnvGroup.add(ew);
+      hallEnvLocal.add(ew);
 
       const ns = new THREE.Mesh(new THREE.PlaneGeometry(5.6, hd - 2), aisleMat);
       ns.rotation.x = -Math.PI / 2;
       ns.position.set(0, 0.028, 0);
-      hallEnvGroup.add(ns);
+      hallEnvLocal.add(ns);
 
       for (const sx of [-26, 26]) {
         const subAisle = new THREE.Mesh(new THREE.PlaneGeometry(4.0, hd - 14), aisleMat);
         subAisle.rotation.x = -Math.PI / 2;
         subAisle.position.set(sx, 0.026, 0);
-        hallEnvGroup.add(subAisle);
+        hallEnvLocal.add(subAisle);
       }
     }
 
@@ -1061,7 +1147,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const deskZ = 41.0;
     const deskBase = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.14, 1.9), dadoMat);
     deskBase.position.set(0, 0.07, deskZ);
-    hallEnvGroup.add(deskBase);
+    hallEnvLocal.add(deskBase);
 
     const toeGlow = new THREE.Mesh(
       new THREE.BoxGeometry(8.0, 0.05, 1.94),
@@ -1073,19 +1159,19 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       })
     );
     toeGlow.position.set(0, 0.15, deskZ);
-    hallEnvGroup.add(toeGlow);
+    hallEnvLocal.add(toeGlow);
 
     const deskBody = new THREE.Mesh(new THREE.BoxGeometry(7.9, 0.9, 1.72), slatMat);
     deskBody.position.set(0, 0.61, deskZ);
     deskBody.castShadow = true;
     deskBody.receiveShadow = true;
-    hallEnvGroup.add(deskBody);
+    hallEnvLocal.add(deskBody);
 
     const deskTop = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.12, 2.15), marbleMat);
     deskTop.position.set(0, 1.1, deskZ);
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
-    hallEnvGroup.add(deskTop);
+    hallEnvLocal.add(deskTop);
 
     // Architectural concrete indoor planters with multi-tiered foliage
     const buildPlanter = (px: number, pz: number) => {
@@ -1093,21 +1179,21 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       pot.position.set(px, 0.34, pz);
       pot.castShadow = true;
       pot.receiveShadow = true;
-      hallEnvGroup.add(pot);
+      hallEnvLocal.add(pot);
 
       const soil = new THREE.Mesh(
         new THREE.BoxGeometry(1.48, 0.06, 1.48),
         new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.95 })
       );
       soil.position.set(px, 0.67, pz);
-      hallEnvGroup.add(soil);
+      hallEnvLocal.add(soil);
 
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.07, 0.1, 1.0, 8),
         new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.92 })
       );
       trunk.position.set(px, 1.14, pz);
-      hallEnvGroup.add(trunk);
+      hallEnvLocal.add(trunk);
 
       const leafSpecs: Array<[number, number, number, number, number]> = [
         [0, 1.82, 0, 0.68, 0x2f6f4e],
@@ -1122,7 +1208,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         );
         crown.position.set(px + ox, oy, pz + oz);
         crown.castShadow = true;
-        hallEnvGroup.add(crown);
+        hallEnvLocal.add(crown);
       }
     };
     buildPlanter(-6.5, deskZ);
@@ -1136,12 +1222,12 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       seat.position.set(bx, 0.46, deskZ);
       seat.castShadow = true;
       seat.receiveShadow = true;
-      hallEnvGroup.add(seat);
+      hallEnvLocal.add(seat);
       for (const lx of [-1.25, 1.25]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 0.72), brushedSteelMat);
         leg.position.set(bx + lx, 0.21, deskZ);
         leg.castShadow = true;
-        hallEnvGroup.add(leg);
+        hallEnvLocal.add(leg);
       }
     }
 
@@ -1180,7 +1266,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         const seg = new THREE.Mesh(new THREE.BoxGeometry(len + 0.08, radiusY, radiusX), brushedSteelMat);
         seg.position.set((x1 + x2) / 2, (y1 + y2) / 2, z);
         seg.rotation.z = Math.atan2(dy, dx);
-        ceilingGroup.add(seg);
+        ceilingLocal.add(seg);
       }
     };
 
@@ -1195,7 +1281,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       for (let x = -hw / 2 + 6; x <= hw / 2 - 6; x += 8) {
         const strut = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 0.16), brushedSteelMat);
         strut.position.set(x, archY(x) - 0.625, z);
-        ceilingGroup.add(strut);
+        ceilingLocal.add(strut);
       }
 
       // Suspended arched linear LED chandelier bar following vault curve
@@ -1210,7 +1296,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         const ledBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.1, 0.24), ledMat);
         ledBar.position.set((x1 + x2) / 2, (y1 + y2) / 2, z);
         ledBar.rotation.z = Math.atan2(dy, dx);
-        ceilingGroup.add(ledBar);
+        ceilingLocal.add(ledBar);
       }
     }
 
@@ -1218,34 +1304,150 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     for (const px of [-50, -25, 0, 25, 50]) {
       const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, hd), brushedSteelMat);
       purlin.position.set(px, archY(px) - 0.14, 0);
-      ceilingGroup.add(purlin);
+      ceilingLocal.add(purlin);
     }
 
     // Curved ceiling roof deck shell facing downward (-Y) with bright central vaulted skylight bays
     const fullSideWest = new THREE.Mesh(buildVaultStripGeometry(-hw / 2, -30, -hd / 2, hd / 2, 12, 0.26), roofDeckMat);
     const fullSideEast = new THREE.Mesh(buildVaultStripGeometry(30, hw / 2, -hd / 2, hd / 2, 12, 0.26), roofDeckMat);
-    ceilingGroup.add(fullSideWest, fullSideEast);
+    ceilingLocal.add(fullSideWest, fullSideEast);
 
     const bayCenters = [-32, -16, 0, 16, 32];
     for (const bz of bayCenters) {
       const skyGeo = buildVaultStripGeometry(-30, 30, bz - 4.8, bz + 4.8, 18, 0.22);
-      ceilingGroup.add(new THREE.Mesh(skyGeo, skylightMat));
+      ceilingLocal.add(new THREE.Mesh(skyGeo, skylightMat));
     }
     // Solid curved ribs between skylight bays across central crown
     for (let z = -hd / 2; z < hd / 2; z += 16) {
       const capGeo = buildVaultStripGeometry(-30, 30, z, Math.min(hd / 2, z + 3.2), 14, 0.26);
-      ceilingGroup.add(new THREE.Mesh(capGeo, roofDeckMat));
+      ceilingLocal.add(new THREE.Mesh(capGeo, roofDeckMat));
     }
-    ceilingGroup.add(
-      new THREE.Mesh(buildVaultStripGeometry(-30, 30, hd / 2 - 3.2, hd / 2, 14, 0.26), roofDeckMat)
+    ceilingLocal.add(
+      new THREE.Mesh(buildVaultStripGeometry(-Math.min(30, hw / 2 - 4), Math.min(30, hw / 2 - 4), hd / 2 - 3.2, hd / 2, 14, 0.26), roofDeckMat)
     );
-  }, [activeHall, showAisles]);
+    }; // end buildSingleHallAt
 
-  // Rebuild dynamic booths (skip rebuilding geometry while actively dragging gizmo so drag stays silky smooth)
+    visibleHallIds.forEach((hid, idx) => {
+      const spec = effectiveHallSpecs[hid];
+      const ox = multiHallMode ? spec.originX : 0;
+      const oz = multiHallMode ? spec.originZ : 0;
+      buildSingleHallAt(hid, ox, oz, idx === 0, !multiHallMode);
+    });
+
+    // Build glazed connecting concourse bridge when Hall A & Hall B are folded together
+    if (multiHallMode && effectiveHallSpecs['hall-a'].enabled && effectiveHallSpecs['hall-b'].enabled) {
+      const a = effectiveHallSpecs['hall-a'];
+      const b = effectiveHallSpecs['hall-b'];
+      const dx = Math.abs(b.originX - a.originX);
+      const dz = Math.abs(b.originZ - a.originZ);
+
+      const bridgeFloorMat = new THREE.MeshStandardMaterial({
+        map: pbr.floor.map,
+        roughnessMap: pbr.floor.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.08,
+      });
+      const bridgeGlassMat = new THREE.MeshStandardMaterial({
+        color: 0xdbeafe,
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.16,
+        metalness: 0.12,
+        depthWrite: false,
+      });
+      const bridgeFrameMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.4,
+        metalness: 0.78,
+      });
+      const bridgeRoofMat = new THREE.MeshStandardMaterial({
+        map: pbr.skylight,
+        emissiveMap: pbr.skylight,
+        emissive: 0xe0f2fe,
+        emissiveIntensity: 0.48,
+        roughness: 0.32,
+      });
+
+      const bridgeH = 10.2;
+      const bridgeGroup = new THREE.Group();
+      bridgeGroup.name = 'multi-hall-concourse-bridge';
+
+      if (dx >= dz) {
+        const west = a.originX <= b.originX ? a : b;
+        const east = west === a ? b : a;
+        const westEdge = west.originX + west.width / 2;
+        const eastEdge = east.originX - east.width / 2;
+        const spanX = Math.max(4, eastEdge - westEdge + 0.6);
+        const spanZ = 28;
+        const cx = (westEdge + eastEdge) / 2;
+        const cz = (a.originZ + b.originZ) / 2;
+
+        const floorSlab = new THREE.Mesh(new THREE.BoxGeometry(spanX, 0.32, spanZ), bridgeFloorMat);
+        floorSlab.position.set(cx, -0.14, cz);
+        floorSlab.receiveShadow = true;
+        bridgeGroup.add(floorSlab);
+
+        const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(spanX, 0.36, spanZ + 0.6), bridgeRoofMat);
+        roofSlab.position.set(cx, bridgeH, cz);
+        bridgeGroup.add(roofSlab);
+
+        for (const side of [-1, 1] as const) {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(spanX, bridgeH, 0.18), bridgeGlassMat);
+          wall.position.set(cx, bridgeH / 2, cz + side * (spanZ / 2 - 0.1));
+          bridgeGroup.add(wall);
+          const fascia = new THREE.Mesh(new THREE.BoxGeometry(spanX + 0.4, 0.9, 0.42), bridgeFrameMat);
+          fascia.position.set(cx, bridgeH + 0.15, cz + side * (spanZ / 2 + 0.05));
+          bridgeGroup.add(fascia);
+        }
+        const mullions = Math.max(2, Math.floor(spanX / 6));
+        for (let i = 0; i <= mullions; i++) {
+          const mx = cx - spanX / 2 + (spanX * i) / mullions;
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, spanZ + 0.6), bridgeFrameMat);
+          beam.position.set(mx, bridgeH - 0.15, cz);
+          bridgeGroup.add(beam);
+          for (const side of [-1, 1] as const) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.26, bridgeH, 0.26), bridgeFrameMat);
+            post.position.set(mx, bridgeH / 2, cz + side * (spanZ / 2 - 0.1));
+            bridgeGroup.add(post);
+          }
+        }
+      } else {
+        const north = a.originZ <= b.originZ ? a : b;
+        const south = north === a ? b : a;
+        const northEdge = north.originZ + north.depth / 2;
+        const southEdge = south.originZ - south.depth / 2;
+        const spanZ = Math.max(4, southEdge - northEdge + 0.6);
+        const spanX = 36;
+        const cx = (a.originX + b.originX) / 2;
+        const cz = (northEdge + southEdge) / 2;
+
+        const floorSlab = new THREE.Mesh(new THREE.BoxGeometry(spanX, 0.32, spanZ), bridgeFloorMat);
+        floorSlab.position.set(cx, -0.14, cz);
+        floorSlab.receiveShadow = true;
+        bridgeGroup.add(floorSlab);
+
+        const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(spanX + 0.6, 0.36, spanZ), bridgeRoofMat);
+        roofSlab.position.set(cx, bridgeH, cz);
+        bridgeGroup.add(roofSlab);
+
+        for (const side of [-1, 1] as const) {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(0.18, bridgeH, spanZ), bridgeGlassMat);
+          wall.position.set(cx + side * (spanX / 2 - 0.1), bridgeH / 2, cz);
+          bridgeGroup.add(wall);
+          const fascia = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.9, spanZ + 0.4), bridgeFrameMat);
+          fascia.position.set(cx + side * (spanX / 2 + 0.05), bridgeH + 0.15, cz);
+          bridgeGroup.add(fascia);
+        }
+      }
+      hallEnvGroup.add(bridgeGroup);
+    }
+  }, [activeHall, showAisles, effectiveHallSpecs, multiHallMode]);
+
+  // Rebuild dynamic booths & north-up plan view exhibitor labels
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
-    const { dynamicGroup, pickables, rigs, boothGroups, transformControls, maxAniso, isSoftGl, shadowTex, pbr, equipmentPbr } = refs;
+    const { dynamicGroup, planOverlayGroup, pickables, rigs, boothGroups, transformControls, maxAniso, isSoftGl, shadowTex, pbr, equipmentPbr } = refs;
 
     if (draggingGizmoRef.current) {
       return;
@@ -1255,13 +1457,26 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     while (dynamicGroup.children.length > 0) {
       dynamicGroup.remove(dynamicGroup.children[0]);
     }
+    while (planOverlayGroup.children.length > 0) {
+      planOverlayGroup.remove(planOverlayGroup.children[0]);
+    }
+    for (const oldTex of refs.planTextures) oldTex.dispose();
+    refs.planTextures = [];
+
     pickables.length = 0;
     rigs.length = 0;
     boothGroups.clear();
 
-    const spatialReport = validateHallSpatialRules(booths, activeHall);
-    const errorCodes = new Set(spatialReport.errors.map((e) => e.path));
-    const hallBooths = booths.filter((b) => b.hallId === activeHall);
+    const visibleHallIds: HallId[] = multiHallMode
+      ? (['hall-a', 'hall-b'] as HallId[]).filter((id) => effectiveHallSpecs[id].enabled)
+      : [activeHall];
+
+    const errorCodes = new Set<string>();
+    for (const hid of visibleHallIds) {
+      const report = validateHallSpatialRules(booths, hid, effectiveHallSpecs[hid]);
+      for (const e of report.errors) errorCodes.add(e.path);
+    }
+    const hallBooths = booths.filter((b) => visibleHallIds.includes(b.hallId));
 
     // Shared booth PBR materials
     const boothWallMat = new THREE.MeshStandardMaterial({
@@ -1313,15 +1528,43 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     for (const booth of hallBooths) {
       const isSelected = booth.id === selectedBoothId;
       const hasError = Array.from(errorCodes).some((p) => p.includes(booth.code));
+      const hSpec = effectiveHallSpecs[booth.hallId];
+      const ox = multiHallMode ? hSpec.originX : 0;
+      const oz = multiHallMode ? hSpec.originZ : 0;
 
       const boothRoot = new THREE.Group();
       boothRoot.name = `booth-${booth.code}`;
-      boothRoot.userData = { boothId: booth.id };
-      boothRoot.position.set(booth.posX, 0, booth.posZ);
+      boothRoot.userData = { boothId: booth.id, hallId: booth.hallId, originX: ox, originZ: oz };
+      boothRoot.position.set(ox + booth.posX, 0, oz + booth.posZ);
       boothRoot.rotation.y = (booth.rotY * Math.PI) / 180;
       dynamicGroup.add(boothRoot);
       boothGroups.set(booth.id, boothRoot);
       pickables.push(boothRoot);
+
+      // North-up Plan View roof placard with exhibitor name + equipment/status vector icon
+      const labelTex = createPlanLabelTexture(
+        booth.code,
+        booth.companyName,
+        booth.equipmentKind,
+        booth.accentColor,
+        booth.status,
+        maxAniso
+      );
+      refs.planTextures.push(labelTex);
+      const labelW = Math.max(booth.width * 0.94, 5.8);
+      const labelH = Math.max(booth.depth * 0.94, labelW * 0.72);
+      const placard = new THREE.Mesh(
+        new THREE.PlaneGeometry(labelW, labelH),
+        new THREE.MeshBasicMaterial({
+          map: labelTex,
+          transparent: true,
+          depthWrite: false,
+        })
+      );
+      placard.rotation.x = -Math.PI / 2;
+      placard.position.set(ox + booth.posX, booth.height + 0.55, oz + booth.posZ);
+      placard.renderOrder = 10;
+      planOverlayGroup.add(placard);
 
       const isPlaceholder = booth.status === 'Available' || booth.status === 'Reserved';
       const isReserved = booth.status === 'Reserved';
@@ -1721,33 +1964,79 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         transformControls.attach(targetGroup);
       }
     }
-  }, [booths, activeHall, selectedBoothId, showBounds, showAnchors, mode, gizmoMode, snapEnabled, customGlb, glbCacheTick]);
+  }, [booths, activeHall, effectiveHallSpecs, multiHallMode, selectedBoothId, showBounds, showAnchors, mode, gizmoMode, snapEnabled, customGlb, glbCacheTick]);
 
-  // Camera presets
+  // Camera presets (frame full folded campus bounds when multiHallMode is active)
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
     if (cameraPreset === 'top') {
       refs.controls.enabled = true;
-      refs.cameraGoal = {
-        pos: new THREE.Vector3(0, 168, 16),
-        target: new THREE.Vector3(0, 0, 16),
-      };
+      if (multiHallMode) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const hid of ['hall-a', 'hall-b'] as HallId[]) {
+          const h = effectiveHallSpecs[hid];
+          if (!h.enabled) continue;
+          minX = Math.min(minX, h.originX - h.width / 2);
+          maxX = Math.max(maxX, h.originX + h.width / 2);
+          minZ = Math.min(minZ, h.originZ - h.depth / 2);
+          maxZ = Math.max(maxZ, h.originZ + h.depth / 2 + h.plazaDepth);
+        }
+        const cx = (minX + maxX) / 2;
+        const cz = (minZ + maxZ) / 2;
+        const maxSpan = Math.max(maxX - minX, maxZ - minZ);
+        refs.cameraGoal = {
+          pos: new THREE.Vector3(cx, Math.max(195, maxSpan * 1.15), cz + 0.01),
+          target: new THREE.Vector3(cx, 0, cz),
+        };
+      } else {
+        refs.cameraGoal = {
+          pos: new THREE.Vector3(0, 168, 16),
+          target: new THREE.Vector3(0, 0, 16),
+        };
+      }
     } else if (cameraPreset === 'walk') {
       refs.cameraGoal = null;
       refs.controls.enabled = false;
-      const hall = HALL_SPECS[activeHall];
-      refs.camera.position.set(0, 1.68, hall.depth / 2 + 12);
+      const hall = effectiveHallSpecs[activeHall];
+      const ox = multiHallMode ? hall.originX : 0;
+      const oz = multiHallMode ? hall.originZ : 0;
+      refs.camera.position.set(ox, 1.68, oz + hall.depth / 2 + 12);
       walkStateRef.current.yaw = 0;
       walkStateRef.current.pitch = -0.02;
     } else {
       refs.controls.enabled = true;
-      refs.cameraGoal = {
-        pos: new THREE.Vector3(0, 58, 134),
-        target: new THREE.Vector3(0, 4, 14),
-      };
+      if (multiHallMode) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const hid of ['hall-a', 'hall-b'] as HallId[]) {
+          const h = effectiveHallSpecs[hid];
+          if (!h.enabled) continue;
+          minX = Math.min(minX, h.originX - h.width / 2);
+          maxX = Math.max(maxX, h.originX + h.width / 2);
+          minZ = Math.min(minZ, h.originZ - h.depth / 2);
+          maxZ = Math.max(maxZ, h.originZ + h.depth / 2 + h.plazaDepth);
+        }
+        const cx = (minX + maxX) / 2;
+        const cz = (minZ + maxZ) / 2;
+        const maxSpan = Math.max(maxX - minX, maxZ - minZ);
+        refs.cameraGoal = {
+          pos: new THREE.Vector3(cx, maxSpan * 0.42, cz + maxSpan * 0.78),
+          target: new THREE.Vector3(cx, 4, cz + 8),
+        };
+      } else {
+        refs.cameraGoal = {
+          pos: new THREE.Vector3(0, 58, 134),
+          target: new THREE.Vector3(0, 4, 14),
+        };
+      }
     }
-  }, [cameraPreset, activeHall]);
+  }, [cameraPreset, activeHall, multiHallMode, effectiveHallSpecs]);
 
   // Minimap click-to-teleport handler
   useEffect(() => {
@@ -1779,17 +2068,22 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const refs = sceneRefs.current;
     if (!refs || !selectedBoothId || draggingGizmoRef.current || mode === 'editor') return;
     if (cameraPresetRef.current === 'walk') return;
-    const b = booths.find((x) => x.id === selectedBoothId && x.hallId === activeHall);
+    const b = booths.find((x) => x.id === selectedBoothId && (multiHallMode || x.hallId === activeHall));
     if (!b || cameraPreset === 'top') return;
+    const hSpec = effectiveHallSpecs[b.hallId];
+    const ox = multiHallMode ? hSpec.originX : 0;
+    const oz = multiHallMode ? hSpec.originZ : 0;
+    const wx = ox + b.posX;
+    const wz = oz + b.posZ;
     const dist = Math.max(b.width * 1.15, 11);
     const rad = (b.rotY * Math.PI) / 180;
     const fx = Math.sin(rad);
     const fz = Math.cos(rad);
     refs.cameraGoal = {
-      pos: new THREE.Vector3(b.posX + fx * dist + 4, Math.max(6.2, b.height * 1.15), b.posZ + fz * dist),
-      target: new THREE.Vector3(b.posX, 1.9, b.posZ),
+      pos: new THREE.Vector3(wx + fx * dist + 4, Math.max(6.2, b.height * 1.15), wz + fz * dist),
+      target: new THREE.Vector3(wx, 1.9, wz),
     };
-  }, [selectedBoothId, activeHall, mode]);
+  }, [selectedBoothId, activeHall, mode, multiHallMode, effectiveHallSpecs]);
 
   return (
     <div className="relative w-full h-full min-h-[420px] overflow-hidden bg-[#EEF2F6]">
@@ -1807,15 +2101,21 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       )}
 
       <div className="pointer-events-none absolute top-4 left-4 z-10 flex items-center gap-2 text-xs text-slate-600 font-mono bg-white/90 px-3 py-1.5 border border-slate-200 rounded-md">
-        <span>{HALL_SPECS[activeHall].name}</span>
+        <span>
+          {multiHallMode
+            ? `${effectiveHallSpecs['hall-a'].name} + ${effectiveHallSpecs['hall-b'].name}`
+            : effectiveHallSpecs[activeHall].name}
+        </span>
         <span className="text-slate-300">|</span>
         <span>
           {cameraPreset === 'walk'
             ? t('WASD / 方向键移动 · 拖拽转头 · Q/E 旋转', 'WASD / Arrows move · Drag look · Q/E turn')
-            : t(
-                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · 拱高${HALL_SPECS[activeHall].crownHeight}m + 南广场${HALL_SPECS[activeHall].plazaDepth}m`,
-                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · Vault ${HALL_SPECS[activeHall].crownHeight}m + Plaza ${HALL_SPECS[activeHall].plazaDepth}m`
-              )}
+            : multiHallMode
+              ? t('多场馆空间合馆园区（含玻璃连廊）', 'Folded Multi-Hall Campus with Concourse')
+              : t(
+                  `${effectiveHallSpecs[activeHall].width}×${effectiveHallSpecs[activeHall].depth}m · 拱高${effectiveHallSpecs[activeHall].crownHeight}m + 南广场${effectiveHallSpecs[activeHall].plazaDepth}m`,
+                  `${effectiveHallSpecs[activeHall].width}×${effectiveHallSpecs[activeHall].depth}m · Vault ${effectiveHallSpecs[activeHall].crownHeight}m + Plaza ${effectiveHallSpecs[activeHall].plazaDepth}m`
+                )}
         </span>
       </div>
 
@@ -1832,19 +2132,34 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
 
             {!dockCollapsed && (
               <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg shadow-sm">
-                {onChangeHall && (
+                {(onChangeHall || onToggleMultiHall) && (
                   <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
-                    {(['hall-a', 'hall-b'] as HallId[]).map((hid) => (
+                    {onChangeHall &&
+                      (['hall-a', 'hall-b'] as HallId[]).map((hid) => (
+                        <button
+                          key={hid}
+                          onClick={() => onChangeHall(hid)}
+                          className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            !multiHallMode && activeHall === hid
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {effectiveHallSpecs[hid].name}
+                        </button>
+                      ))}
+                    {onToggleMultiHall && (
                       <button
-                        key={hid}
-                        onClick={() => onChangeHall(hid)}
+                        onClick={onToggleMultiHall}
                         className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          activeHall === hid ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                          multiHallMode
+                            ? 'bg-[#1D4ED8] text-white shadow-xs'
+                            : 'text-slate-600 hover:text-[#1D4ED8]'
                         }`}
                       >
-                        {HALL_SPECS[hid].name}
+                        {t('合馆', 'Campus')}
                       </button>
-                    ))}
+                    )}
                   </div>
                 )}
 
@@ -1917,6 +2232,16 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                   {animRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   {animRunning ? t('暂停', 'Pause') : t('播放', 'Play')}
                 </button>
+
+                {onOpenAR && (
+                  <button
+                    onClick={onOpenAR}
+                    className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-[#1D4ED8] hover:bg-[#1E40AF] text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Scan className="w-3.5 h-3.5" />
+                    {t('AR 实景投射', 'AR Place')}
+                  </button>
+                )}
               </div>
             )}
           </div>

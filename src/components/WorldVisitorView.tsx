@@ -17,12 +17,14 @@ import {
   Clock,
   Trash2,
   Building2,
+  Scan,
 } from 'lucide-react';
-import { BoothData, HALL_SPECS, HallId, LeadRecord, MeetingRecord } from '../types/pureexpo';
+import { BoothData, HallId, HallSpec, LeadRecord, MeetingRecord } from '../types/pureexpo';
 import { ExhibitionScene3D, TeleportRequest } from './ExhibitionScene3D';
 import { CameraPose2D, HallMinimap } from './HallMinimap';
 import { LiveVideoRoomModal } from './LiveVideoRoomModal';
 import { LeaseReservationModal, LeaseReservationPayload } from './LeaseReservationModal';
+import { ARPlacementModal } from './ARPlacementModal';
 import { degToQuaternionY } from '../utils/validators';
 import { AgentTurnContext, QuoteDraft, runAgentTurn } from '../utils/quotingAgent';
 import { useLang } from '../i18n/LanguageContext';
@@ -30,6 +32,9 @@ import { useLang } from '../i18n/LanguageContext';
 interface WorldVisitorViewProps {
   booths: BoothData[];
   activeHall: HallId;
+  hallSpecs: Record<HallId, HallSpec>;
+  multiHallMode: boolean;
+  onToggleMultiHall: () => void;
   onChangeHall: (hall: HallId) => void;
   selectedBoothId: string | null;
   onSelectBooth: (id: string | null) => void;
@@ -57,6 +62,9 @@ interface ChatMessage {
 export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
   booths,
   activeHall,
+  hallSpecs,
+  multiHallMode,
+  onToggleMultiHall,
   onChangeHall,
   selectedBoothId,
   onSelectBooth,
@@ -76,6 +84,7 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
   const [drawerTab, setDrawerTab] = useState<'overview' | 'agent' | 'video'>('overview');
   const [dirFilter, setDirFilter] = useState<'all' | 'allocated' | 'open'>('all');
   const [reservingBooth, setReservingBooth] = useState<BoothData | null>(null);
+  const [arModalOpen, setArModalOpen] = useState(false);
   const [showSavedPanel, setShowSavedPanel] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatLog, setChatLog] = useState<Record<string, ChatMessage[]>>({});
@@ -211,15 +220,21 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
     onSelectBooth(booth.id);
     setDrawerTab('overview');
     setShowSavedPanel(false);
+    const ox = multiHallMode ? hallSpecs[booth.hallId].originX : 0;
+    const oz = multiHallMode ? hallSpecs[booth.hallId].originZ : 0;
+    const bx = ox + booth.posX;
+    const bz = oz + booth.posZ;
     const rad = (booth.rotY * Math.PI) / 180;
     const dist = Math.max(booth.depth / 2 + 4.5, 6);
-    const tx = booth.posX + Math.sin(rad) * dist;
-    const tz = booth.posZ + Math.cos(rad) * dist;
-    const yawToBooth = Math.atan2(-(booth.posX - tx), -(booth.posZ - tz));
+    const tx = bx + Math.sin(rad) * dist;
+    const tz = bz + Math.cos(rad) * dist;
+    const yawToBooth = Math.atan2(-(bx - tx), -(bz - tz));
     handleTeleport(tx, tz, yawToBooth);
   };
 
-  const hallBooths = booths.filter((b) => b.hallId === activeHall);
+  const hallBooths = multiHallMode
+    ? booths.filter((b) => hallSpecs[b.hallId].enabled)
+    : booths.filter((b) => b.hallId === activeHall);
   const filteredHallBooths = hallBooths.filter((b) => {
     if (dirFilter === 'allocated') return b.status === 'Allocated';
     if (dirFilter === 'open') return b.status === 'Available' || b.status === 'Reserved';
@@ -243,9 +258,12 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
         <ExhibitionScene3D
           booths={booths}
           activeHall={activeHall}
+          hallSpecs={hallSpecs}
+          multiHallMode={multiHallMode}
+          onToggleMultiHall={onToggleMultiHall}
           onChangeHall={(h) => {
             onChangeHall(h);
-            onSelectBooth(null);
+            if (!multiHallMode) onSelectBooth(null);
           }}
           selectedBoothId={selectedBoothId}
           onSelectBooth={(id) => {
@@ -256,12 +274,15 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
           mode="visitor"
           teleportTarget={teleportTarget}
           onCameraPoseChange={setCameraPose}
+          onOpenAR={() => setArModalOpen(true)}
         />
 
         {/* Interactive 2D Floorplan Minimap */}
         <div className="hidden md:block absolute bottom-4 left-4 z-10">
           <HallMinimap
             hallId={activeHall}
+            hallSpecs={hallSpecs}
+            multiHallMode={multiHallMode}
             booths={booths}
             selectedBoothId={selectedBoothId}
             cameraPose={cameraPose}
@@ -290,8 +311,10 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
 
             <div className="bg-white/95 border border-slate-200 rounded-lg shadow-xs overflow-hidden">
               <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-display font-semibold text-slate-900">
-                  {HALL_SPECS[activeHall].name} {t('展位导航', 'Directory')}
+                <span className="text-xs font-display font-semibold text-slate-900 truncate">
+                  {multiHallMode
+                    ? `${hallSpecs['hall-a'].name} + ${hallSpecs['hall-b'].name}`
+                    : `${hallSpecs[activeHall].name} ${t('展位导航', 'Directory')}`}
                 </span>
                 <span className="text-xs font-mono text-slate-500 tabular-nums">{filteredHallBooths.length}</span>
               </div>
@@ -662,17 +685,26 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                  <div>
-                    <p className="text-xs text-slate-500">{t('主展品声明式动作', 'Declarative Action')}</p>
-                    <p className="text-sm font-medium text-slate-900 mt-0.5">{selectedBooth.screenHeadline}</p>
+                <div className="space-y-2.5 pb-4 border-b border-slate-100">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs text-slate-500">{t('主展品声明式动作', 'Declarative Action')}</p>
+                      <p className="text-sm font-medium text-slate-900 mt-0.5">{selectedBooth.screenHeadline}</p>
+                    </div>
+                    <button
+                      onClick={() => onToggleAnimation(selectedBooth.id)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {selectedBooth.animationActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      {selectedBooth.animationActive ? t('暂停演示', 'Pause') : t('播放动画', 'Play')}
+                    </button>
                   </div>
                   <button
-                    onClick={() => onToggleAnimation(selectedBooth.id)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => setArModalOpen(true)}
+                    className="w-full py-2 px-3 flex items-center justify-center gap-2 text-xs font-semibold text-[#1D4ED8] bg-[#1D4ED8]/8 hover:bg-[#1D4ED8]/14 border border-[#1D4ED8]/25 rounded-md transition-colors cursor-pointer"
                   >
-                    {selectedBooth.animationActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                    {selectedBooth.animationActive ? t('暂停演示', 'Pause') : t('播放动画', 'Play')}
+                    <Scan className="w-3.5 h-3.5" />
+                    {t('AR 实景投射到我的房间（WebXR 模拟）', 'Project Equipment in Your Room (Simulated AR)')}
                   </button>
                 </div>
 
@@ -1014,6 +1046,15 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
           booth={reservingBooth}
           onClose={() => setReservingBooth(null)}
           onConfirm={onReserveBooth}
+        />
+      )}
+
+      {/* Simulated WebXR AR Placement Modal */}
+      {arModalOpen && (
+        <ARPlacementModal
+          initialBooth={selectedBooth}
+          allBooths={booths}
+          onClose={() => setArModalOpen(false)}
         />
       )}
     </div>

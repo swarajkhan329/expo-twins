@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {
   createAsphaltPBRSet,
   createBannerFlagTexture,
-  createDaylightSkyTexture,
   createParkLawnPBRSet,
   createPlazaStonePBRSet,
   createWaterBumpTexture,
@@ -17,6 +16,8 @@ export interface OutdoorParkOptions {
   hallCode: string;
   maxAnisotropy: number;
   isSoftwareGl: boolean;
+  includeLandscape?: boolean;
+  includeRingRoad?: boolean;
 }
 
 export interface OutdoorParkHandle {
@@ -68,8 +69,364 @@ function createCanopyFasciaTexture(hallCode: string, maxAnisotropy: number): THR
   return tex;
 }
 
+// Deterministic hash & smooth noise for seamless 360° procedural mountain ranges
+function hash2(ix: number, iz: number): number {
+  const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function valueNoise2(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+
+function fbm2(x: number, z: number, octaves = 5): number {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * valueNoise2(x * freq, z * freq);
+    norm += amp;
+    freq *= 2.04;
+    amp *= 0.49;
+  }
+  return sum / norm;
+}
+
+function ridgedFbm2(x: number, z: number, octaves = 5): number {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  let weight = 1;
+  for (let i = 0; i < octaves; i++) {
+    let n = 1.0 - Math.abs(valueNoise2(x * freq, z * freq) * 2.0 - 1.0);
+    n = n * n * weight;
+    weight = Math.min(1, Math.max(0.25, n * 1.65));
+    sum += n * amp;
+    norm += amp;
+    freq *= 2.08;
+    amp *= 0.48;
+  }
+  return sum / norm;
+}
+
+interface MountainRingConfig {
+  innerR: number;
+  outerR: number;
+  radialSegs: number;
+  depthSegs: number;
+  minPeak: number;
+  maxPeak: number;
+  freq: number;
+  seedOffsetX: number;
+  seedOffsetZ: number;
+  alpine: boolean;
+}
+
+function buildMountainRingGeometry(cfg: MountainRingConfig): THREE.BufferGeometry {
+  const {
+    innerR,
+    outerR,
+    radialSegs,
+    depthSegs,
+    minPeak,
+    maxPeak,
+    freq,
+    seedOffsetX,
+    seedOffsetZ,
+    alpine,
+  } = cfg;
+
+  const vertsPerRing = radialSegs + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const heights: number[] = [];
+  const radialTs: number[] = [];
+
+  for (let j = 0; j <= depthSegs; j++) {
+    const t = j / depthSegs;
+    const r = innerR + (outerR - innerR) * t;
+    // Organic cross-section envelope: smooth rise from lawn, broad rugged massif, gentle taper behind
+    const rise = Math.pow(Math.sin(t * Math.PI), alpine ? 0.85 : 1.08);
+    // Keep inner rim flush below lawn level so there is never a visible seam
+    const skirtDrop = t === 0 ? -0.45 : 0;
+
+    for (let i = 0; i <= radialSegs; i++) {
+      const a = (i / radialSegs) * Math.PI * 2;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+
+      // Sample using circular world coordinates so i=0 and i=radialSegs match seamlessly
+      const nx = x * freq + seedOffsetX;
+      const nz = z * freq + seedOffsetZ;
+      const macro = fbm2(Math.cos(a) * 1.4 + seedOffsetX * 0.1, Math.sin(a) * 1.4 + seedOffsetZ * 0.1, 3);
+      // Slight north-side scenic emphasis (negative Z sits directly behind the halls in overview camera)
+      const northBoost = 0.82 + 0.36 * Math.max(0, -Math.sin(a));
+
+      let hNorm: number;
+      if (alpine) {
+        const ridge = ridgedFbm2(nx, nz, 5);
+        const detail = fbm2(nx * 2.1, nz * 2.1, 3);
+        hNorm = ridge * 0.78 + detail * 0.22;
+        hNorm = Math.pow(hNorm, 1.18);
+      } else {
+        const rolling = fbm2(nx, nz, 4);
+        const ridge = ridgedFbm2(nx * 1.35, nz * 1.35, 3);
+        hNorm = rolling * 0.65 + ridge * 0.35;
+      }
+
+      const envelope = minPeak + (maxPeak - minPeak) * (0.45 + 0.75 * macro);
+      const y = rise * envelope * hNorm * northBoost + skirtDrop;
+
+      positions.push(x, y, z);
+      uvs.push(i / radialSegs, t);
+      heights.push(y);
+      radialTs.push(t);
+    }
+  }
+
+  // Upward-facing winding: (v00, v10, v01) -> (+dAngle) x (+dr) = +Y
+  for (let j = 0; j < depthSegs; j++) {
+    for (let i = 0; i < radialSegs; i++) {
+      const v00 = j * vertsPerRing + i;
+      const v10 = v00 + 1;
+      const v01 = (j + 1) * vertsPerRing + i;
+      const v11 = v01 + 1;
+      indices.push(v00, v10, v01, v10, v11, v01);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // Elevation + slope + micro-noise + atmospheric haze vertex colors
+  const nAttr = geo.attributes.normal;
+  const pAttr = geo.attributes.position;
+  const colors = new Float32Array(pAttr.count * 3);
+
+  const cGrass = new THREE.Color(0x638c4e);
+  const cForestDark = new THREE.Color(0x3a5f3b);
+  const cForestLight = new THREE.Color(0x4f7844);
+  const cAlpinePine = new THREE.Color(0x44675c);
+  const cRockWarm = new THREE.Color(0x7d807d);
+  const cRockCool = new THREE.Color(0x7b8ea1);
+  const cSnow = new THREE.Color(0xe4edf5);
+  const cHaze = new THREE.Color(0xcde2f3);
+  const tmp = new THREE.Color();
+
+  for (let idx = 0; idx < pAttr.count; idx++) {
+    const px = pAttr.getX(idx);
+    const py = heights[idx];
+    const pz = pAttr.getZ(idx);
+    const ny = Math.max(0, Math.min(1, nAttr.getY(idx)));
+    const t = radialTs[idx];
+    const patch = fbm2(px * 0.018 + 7.2, pz * 0.018 - 4.1, 3);
+
+    if (alpine) {
+      // Lower cool pine belt -> rocky alpine granite -> subtle sunlit snow/frost ridge
+      tmp.copy(cAlpinePine).lerp(cForestDark, patch * 0.35);
+      const rockMask = Math.min(1, Math.max(0, (0.82 - ny) * 3.8 + (py - 46) * 0.012));
+      tmp.lerp(cRockCool, rockMask * 0.88);
+
+      const snowHeight = Math.min(1, Math.max(0, (py - (66 - patch * 12)) / 26));
+      const snowSlope = Math.min(1, Math.max(0, (ny - 0.56) * 2.8));
+      const snowAmt = snowHeight * (0.38 + 0.62 * snowSlope);
+      tmp.lerp(cSnow, Math.min(0.88, snowAmt));
+
+      // Built-in aerial perspective blending distant alpine peaks softly into sky haze
+      const hazeAmt = 0.24 + t * 0.26;
+      tmp.lerp(cHaze, hazeAmt);
+    } else {
+      // Foothills: park-edge grass -> textured green woodland -> exposed warm rock outcrops
+      const elev = Math.min(1, Math.max(0, py / 18));
+      tmp.copy(cGrass).lerp(patch > 0.52 ? cForestLight : cForestDark, elev * 0.86);
+      const rockMask = Math.min(1, Math.max(0, (0.78 - ny) * 3.6 + (patch - 0.68) * 0.9));
+      tmp.lerp(cRockWarm, rockMask * 0.68);
+      // Soft ridge-top sunlit meadow lift
+      if (py > 24 && ny > 0.72) {
+        tmp.lerp(cGrass, Math.min(0.32, (py - 24) / 36));
+      }
+      // Subtle atmospheric perspective on back side of foothills
+      tmp.lerp(cHaze, 0.06 + t * 0.14);
+    }
+
+    colors[idx * 3] = tmp.r;
+    colors[idx * 3 + 1] = tmp.g;
+    colors[idx * 3 + 2] = tmp.b;
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+function createSkyAndCloudsShaderMaterial(): THREE.ShaderMaterial {
+  // Align solar glow with directional keyLight at (65, 92, 85)
+  const sunDir = new THREE.Vector3(65, 92, 85).normalize();
+
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uSunDir: { value: sunDir },
+      uZenithColor: { value: new THREE.Color(0x1f62b8) },
+      uMidSkyColor: { value: new THREE.Color(0x5fa2e3) },
+      uHorizonColor: { value: new THREE.Color(0xdcebf7) },
+      uGroundColor: { value: new THREE.Color(0xc2d8c8) },
+      uCloudSunColor: { value: new THREE.Color(0xfffdf8) },
+      uCloudShadowColor: { value: new THREE.Color(0xa6bdd6) },
+      uSunColor: { value: new THREE.Color(0xfff3d1) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uZenithColor;
+      uniform vec3 uMidSkyColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uGroundColor;
+      uniform vec3 uCloudSunColor;
+      uniform vec3 uCloudShadowColor;
+      uniform vec3 uSunColor;
+      varying vec3 vWorldDir;
+
+      float hash(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      const mat2 ROT = mat2(0.80, -0.60, 0.60, 0.80);
+
+      float fbm4(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = ROT * p * 2.04 + vec2(17.1, 31.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      float fbm3(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise(p);
+          p = ROT * p * 2.12 + vec2(9.3, 21.4);
+          a *= 0.52;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 dir = normalize(vWorldDir);
+        float h = dir.y;
+
+        // Smooth Rayleigh-inspired daylight gradient
+        vec3 sky = mix(uHorizonColor, uMidSkyColor, pow(clamp(h, 0.0, 1.0), 0.42));
+        sky = mix(sky, uZenithColor, pow(clamp(h, 0.0, 1.0), 1.35));
+        if (h < 0.0) {
+          sky = mix(uHorizonColor, uGroundColor, clamp(-h * 4.0, 0.0, 1.0));
+        }
+
+        // Solar disc + soft Mie atmospheric corona
+        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+        sky += uSunColor * pow(sunDot, 12.0) * 0.24;
+        sky += uSunColor * pow(sunDot, 120.0) * 0.48;
+        sky += vec3(1.0, 0.99, 0.94) * smoothstep(0.9985, 0.9996, sunDot) * 1.15;
+
+        // Dual-layer volumetric-style drifting clouds above horizon
+        if (h > 0.015) {
+          float horizonFade = smoothstep(0.015, 0.24, h);
+          vec2 sunProj = normalize(uSunDir.xz + vec2(0.0001));
+
+          // 1) High wispy cirrus layer
+          vec2 pCirrus = dir.xz / (h + 0.28) * 1.85 + vec2(uTime * 0.006, uTime * 0.002);
+          float c1 = fbm3(vec2(pCirrus.x * 1.4, pCirrus.y * 0.72));
+          float cirrus = smoothstep(0.56, 0.84, c1) * 0.32 * horizonFade;
+          sky = mix(sky, vec3(0.96, 0.98, 1.0), cirrus);
+
+          // 2) Main sculpted sunlit cumulus layer with directional self-shadowing
+          vec2 wind = vec2(uTime * 0.012, uTime * 0.003);
+          vec2 pCum = dir.xz / (h + 0.16) * 1.38 + wind;
+          float nBase = fbm4(pCum);
+          // Slight warp for organic billowing cloud silhouettes
+          float warp = fbm3(pCum * 0.75 + vec2(4.2, 8.7));
+          float density = smoothstep(0.47, 0.76, nBase * 0.82 + warp * 0.26);
+
+          if (density > 0.005) {
+            // Sample density slightly toward the sun to shade undersides & rims naturally
+            float nSun = fbm4(pCum + sunProj * 0.18);
+            float lit = clamp(0.52 + (nBase - nSun) * 2.8 + pow(sunDot, 3.0) * 0.32, 0.0, 1.0);
+            float silver = pow(sunDot, 6.0) * (1.0 - density * 0.5) * 0.38;
+            vec3 cloudCol = mix(uCloudShadowColor, uCloudSunColor, lit);
+            cloudCol += uSunColor * silver;
+            // Subtle warm horizon tint so far clouds sit inside the atmosphere
+            cloudCol = mix(uHorizonColor, cloudCol, smoothstep(0.015, 0.30, h) * 0.82 + 0.18);
+            sky = mix(sky, cloudCol, density * horizonFade * 0.92);
+          }
+        }
+
+        // Subtle atmospheric horizon band warmth/mist
+        float mistBand = exp(-abs(h) * 14.0) * 0.24;
+        sky = mix(sky, uHorizonColor, mistBand);
+
+        gl_FragColor = vec4(sky, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    side: THREE.BackSide,
+    fog: false,
+    depthWrite: false,
+  });
+}
+
 export function buildOutdoorPark(opts: OutdoorParkOptions): OutdoorParkHandle {
-  const { hallWidth, hallDepth, hallWallHeight, plazaDepth, hallCode, maxAnisotropy, isSoftwareGl } = opts;
+  const {
+    hallWidth,
+    hallDepth,
+    hallWallHeight,
+    plazaDepth,
+    hallCode,
+    maxAnisotropy,
+    isSoftwareGl,
+    includeLandscape = true,
+    includeRingRoad = true,
+  } = opts;
   const hw = hallWidth / 2;
   const hd = hallDepth / 2;
 
@@ -85,7 +442,6 @@ export function buildOutdoorPark(opts: OutdoorParkOptions): OutdoorParkHandle {
   const plazaPBR = track(createPlazaStonePBRSet(maxAnisotropy));
   const asphaltPBR = track(createAsphaltPBRSet(maxAnisotropy));
   const waterBump = track(createWaterBumpTexture(maxAnisotropy));
-  const skyTex = track(createDaylightSkyTexture());
   const fasciaTex = track(createCanopyFasciaTexture(hallCode, maxAnisotropy));
   const flagTextures = [
     track(createBannerFlagTexture(0, hallCode, maxAnisotropy)),
@@ -93,84 +449,82 @@ export function buildOutdoorPark(opts: OutdoorParkOptions): OutdoorParkHandle {
     track(createBannerFlagTexture(2, hallCode, maxAnisotropy)),
   ];
 
-  // --- 1. Sunny daylight sky dome ---
-  const skyGeo = track(new THREE.SphereGeometry(380, 32, 20));
-  const skyMat = track(
-    new THREE.MeshBasicMaterial({
-      map: skyTex,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
-    })
-  );
-  const skyMesh = new THREE.Mesh(skyGeo, skyMat);
-  skyMesh.rotation.y = Math.PI * 0.15;
-  group.add(skyMesh);
+  let skyMaterial: THREE.ShaderMaterial | null = null;
+  if (includeLandscape) {
+    // --- 1. Photographic daylight sky dome with animated dual-layer volumetric GLSL clouds ---
+    const skyGeo = track(new THREE.SphereGeometry(620, 40, 24));
+    skyMaterial = track(createSkyAndCloudsShaderMaterial());
+    const skyMesh = new THREE.Mesh(skyGeo, skyMaterial);
+    group.add(skyMesh);
 
-  // Subtle drifting 3D cumulus clouds high overhead for living daylight parallax
-  const cloudGroup = new THREE.Group();
-  const cloudMat = track(
-    new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.82,
-      fog: false,
-    })
-  );
-  const cloudPuffGeo = track(new THREE.SphereGeometry(1, 10, 8));
-  const clouds: { mesh: THREE.Group; baseX: number; speed: number }[] = [];
-  const cloudDefs = [
-    { x: -120, y: 88, z: -135, s: 14, sp: 1.4 },
-    { x: 42, y: 94, z: -165, s: 18, sp: 1.0 },
-    { x: 145, y: 86, z: -90, s: 13, sp: 1.6 },
-    { x: -155, y: 96, z: -15, s: 15, sp: 1.15 },
-    { x: 150, y: 92, z: 30, s: 12, sp: 1.35 },
-    { x: -55, y: 102, z: -185, s: 16, sp: 0.9 },
-  ];
-  for (const cd of cloudDefs) {
-    const cg = new THREE.Group();
-    cg.position.set(cd.x, cd.y, cd.z);
-    for (let i = 0; i < 4; i++) {
-      const puff = new THREE.Mesh(cloudPuffGeo, cloudMat);
-      puff.position.set((i - 1.5) * cd.s * 0.72, (i === 1 || i === 2 ? 0.25 : 0) * cd.s, (i % 2) * 3 - 1.5);
-      puff.scale.set(cd.s * (0.95 + (i % 2) * 0.22), cd.s * 0.34, cd.s * 0.62);
-      cg.add(puff);
-    }
-    cloudGroup.add(cg);
-    clouds.push({ mesh: cg, baseX: cd.x, speed: cd.sp });
-  }
-  group.add(cloudGroup);
+    // --- 2. Vast mowed park lawn extending seamlessly beneath foothills ---
+    const lawnGeo = track(new THREE.PlaneGeometry(1320, 1320));
+    const lawnMat = track(
+      new THREE.MeshStandardMaterial({
+        map: lawnPBR.map,
+        roughnessMap: lawnPBR.roughnessMap,
+        bumpMap: lawnPBR.bumpMap,
+        bumpScale: 0.08,
+        roughness: 0.94,
+        metalness: 0.0,
+      })
+    );
+    const lawnMesh = new THREE.Mesh(lawnGeo, lawnMat);
+    lawnMesh.rotation.x = -Math.PI / 2;
+    lawnMesh.position.y = -0.06;
+    lawnMesh.receiveShadow = !isSoftwareGl;
+    group.add(lawnMesh);
 
-  // --- 2. Vast mowed park lawn ---
-  const lawnGeo = track(new THREE.PlaneGeometry(660, 660));
-  const lawnMat = track(
-    new THREE.MeshStandardMaterial({
-      map: lawnPBR.map,
-      roughnessMap: lawnPBR.roughnessMap,
-      bumpMap: lawnPBR.bumpMap,
-      bumpScale: 0.08,
-      roughness: 0.94,
-      metalness: 0.0,
-    })
-  );
-  const lawnMesh = new THREE.Mesh(lawnGeo, lawnMat);
-  lawnMesh.rotation.x = -Math.PI / 2;
-  lawnMesh.position.y = -0.06;
-  lawnMesh.receiveShadow = !isSoftwareGl;
-  group.add(lawnMesh);
+    // --- 3. Realistic multi-ring ridged-fBM mountain ranges with slope/elevation coloring ---
+    const foothillsGeo = track(
+      buildMountainRingGeometry({
+        innerR: 275,
+        outerR: 405,
+        radialSegs: 210,
+        depthSegs: 22,
+        minPeak: 24,
+        maxPeak: 58,
+        freq: 0.0112,
+        seedOffsetX: 11.4,
+        seedOffsetZ: -6.8,
+        alpine: false,
+      })
+    );
+    const foothillsMat = track(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.96,
+        metalness: 0.0,
+      })
+    );
+    const foothillsMesh = new THREE.Mesh(foothillsGeo, foothillsMat);
+    foothillsMesh.position.y = -0.02;
+    group.add(foothillsMesh);
 
-  // --- 3. Distant rolling green horizon hills ---
-  const hillGeo = track(new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5));
-  const hillMatA = track(new THREE.MeshStandardMaterial({ color: 0x628c5c, roughness: 0.96, metalness: 0.0 }));
-  const hillMatB = track(new THREE.MeshStandardMaterial({ color: 0x527a4d, roughness: 0.96, metalness: 0.0 }));
-  for (let i = 0; i < 16; i++) {
-    const angle = (i / 16) * Math.PI * 2 + 0.14;
-    const dist = 215 + (i % 3) * 28;
-    const hill = new THREE.Mesh(hillGeo, i % 2 === 0 ? hillMatA : hillMatB);
-    hill.position.set(Math.cos(angle) * dist, -2, Math.sin(angle) * dist);
-    hill.scale.set(58 + (i % 4) * 18, 14 + (i % 3) * 9, 44 + (i % 2) * 16);
-    hill.rotation.y = angle + Math.PI * 0.5;
-    group.add(hill);
+    const alpineGeo = track(
+      buildMountainRingGeometry({
+        innerR: 365,
+        outerR: 555,
+        radialSegs: 240,
+        depthSegs: 26,
+        minPeak: 62,
+        maxPeak: 142,
+        freq: 0.0082,
+        seedOffsetX: -27.2,
+        seedOffsetZ: 18.6,
+        alpine: true,
+      })
+    );
+    const alpineMat = track(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.97,
+        metalness: 0.0,
+      })
+    );
+    const alpineMesh = new THREE.Mesh(alpineGeo, alpineMat);
+    alpineMesh.position.y = -0.04;
+    group.add(alpineMesh);
   }
 
   // --- 4. South outdoor granite plaza & perimeter walkways ---
@@ -241,41 +595,43 @@ export function buildOutdoorPark(opts: OutdoorParkOptions): OutdoorParkHandle {
   group.add(curbNorth);
 
   // --- 5. Perimeter campus asphalt ring road ---
-  const roadMat = track(
-    new THREE.MeshStandardMaterial({
-      map: asphaltPBR.map,
-      roughnessMap: asphaltPBR.roughnessMap,
-      bumpMap: asphaltPBR.bumpMap,
-      bumpScale: 0.04,
-      roughness: 0.88,
-      metalness: 0.04,
-    })
-  );
-  const roadW = 13;
-  const roadNorthZ = -hd - 34; // -84
-  const roadSouthZ = hd + plazaDepth + 20; // +126
-  const roadSpanX = hw + 36; // 106
-  const hRoadGeo = track(new THREE.BoxGeometry(roadSpanX * 2 + roadW, 0.08, roadW));
-  const vRoadGeo = track(new THREE.BoxGeometry(roadW, 0.08, roadSouthZ - roadNorthZ - roadW));
-  for (const rz of [roadNorthZ, roadSouthZ]) {
-    const rMesh = new THREE.Mesh(hRoadGeo, roadMat);
-    rMesh.position.set(0, -0.045, rz);
-    rMesh.receiveShadow = !isSoftwareGl;
-    group.add(rMesh);
-  }
-  for (const rx of [-roadSpanX, roadSpanX]) {
-    const rMesh = new THREE.Mesh(vRoadGeo, roadMat);
-    rMesh.position.set(rx, -0.045, (roadNorthZ + roadSouthZ) / 2);
-    rMesh.receiveShadow = !isSoftwareGl;
-    group.add(rMesh);
-  }
-  // Dashed lane divider along south boulevard
-  const dashMat = track(new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
-  const dashGeo = track(new THREE.BoxGeometry(4.5, 0.02, 0.25));
-  for (let x = -roadSpanX + 8; x <= roadSpanX - 8; x += 11) {
-    const dash = new THREE.Mesh(dashGeo, dashMat);
-    dash.position.set(x, 0.005, roadSouthZ);
-    group.add(dash);
+  if (includeRingRoad) {
+    const roadMat = track(
+      new THREE.MeshStandardMaterial({
+        map: asphaltPBR.map,
+        roughnessMap: asphaltPBR.roughnessMap,
+        bumpMap: asphaltPBR.bumpMap,
+        bumpScale: 0.04,
+        roughness: 0.88,
+        metalness: 0.04,
+      })
+    );
+    const roadW = 13;
+    const roadNorthZ = -hd - 34;
+    const roadSouthZ = hd + plazaDepth + 20;
+    const roadSpanX = hw + 36;
+    const hRoadGeo = track(new THREE.BoxGeometry(roadSpanX * 2 + roadW, 0.08, roadW));
+    const vRoadGeo = track(new THREE.BoxGeometry(roadW, 0.08, roadSouthZ - roadNorthZ - roadW));
+    for (const rz of [roadNorthZ, roadSouthZ]) {
+      const rMesh = new THREE.Mesh(hRoadGeo, roadMat);
+      rMesh.position.set(0, -0.045, rz);
+      rMesh.receiveShadow = !isSoftwareGl;
+      group.add(rMesh);
+    }
+    for (const rx of [-roadSpanX, roadSpanX]) {
+      const rMesh = new THREE.Mesh(vRoadGeo, roadMat);
+      rMesh.position.set(rx, -0.045, (roadNorthZ + roadSouthZ) / 2);
+      rMesh.receiveShadow = !isSoftwareGl;
+      group.add(rMesh);
+    }
+    // Dashed lane divider along south boulevard
+    const dashMat = track(new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
+    const dashGeo = track(new THREE.BoxGeometry(4.5, 0.02, 0.25));
+    for (let x = -roadSpanX + 8; x <= roadSpanX - 8; x += 11) {
+      const dash = new THREE.Mesh(dashGeo, dashMat);
+      dash.position.set(x, 0.005, roadSouthZ);
+      group.add(dash);
+    }
   }
 
   // --- 6. Monumental south glass curtain wall, cantilevered canopy & architectural fins ---
@@ -707,9 +1063,9 @@ export function buildOutdoorPark(opts: OutdoorParkOptions): OutdoorParkHandle {
       j.position.y = 1.25 * s - 0.05;
     }
 
-    // Slow peaceful cloud drift across daylight sky
-    for (const c of clouds) {
-      c.mesh.position.x = ((c.baseX + elapsed * c.speed + 240) % 480) - 240;
+    // Smooth continuous drift on volumetric GLSL cloud layers
+    if (skyMaterial) {
+      skyMaterial.uniforms.uTime.value = elapsed;
     }
   };
 

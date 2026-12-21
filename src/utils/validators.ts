@@ -1,4 +1,4 @@
-import { BoothData, HALL_SPECS, HallId, ValidationIssue, ValidationResult } from '../types/pureexpo';
+import { BoothData, HALL_SPECS, HallId, HallSpec, ValidationIssue, ValidationResult } from '../types/pureexpo';
 
 export function degToQuaternionY(deg: number): [number, number, number, number] {
   const rad = (deg * Math.PI) / 180;
@@ -14,8 +14,21 @@ export interface SpatialCheckReport {
   warnings: ValidationIssue[];
 }
 
-export function validateHallSpatialRules(booths: BoothData[], hallId: HallId): SpatialCheckReport {
-  const hall = HALL_SPECS[hallId];
+export function validateHallCampusOverlap(hallSpecs: Record<HallId, HallSpec>): boolean {
+  const a = hallSpecs['hall-a'];
+  const b = hallSpecs['hall-b'];
+  if (!a.enabled || !b.enabled) return false;
+  const overlapX = Math.abs(a.originX - b.originX) < (a.width + b.width) / 2;
+  const overlapZ = Math.abs(a.originZ - b.originZ) < (a.depth + b.depth) / 2;
+  return overlapX && overlapZ;
+}
+
+export function validateHallSpatialRules(
+  booths: BoothData[],
+  hallId: HallId,
+  hallOverride?: HallSpec
+): SpatialCheckReport {
+  const hall = hallOverride ?? HALL_SPECS[hallId];
   const hallBooths = booths.filter((b) => b.hallId === hallId);
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
@@ -128,8 +141,12 @@ export function validateHallSpatialRules(booths: BoothData[], hallId: HallId): S
   };
 }
 
-export function buildSceneSchemaJSON(booths: BoothData[], hallId: HallId) {
-  const hall = HALL_SPECS[hallId];
+export function buildSceneSchemaJSON(
+  booths: BoothData[],
+  hallId: HallId,
+  hallOverride?: HallSpec
+) {
+  const hall = hallOverride ?? HALL_SPECS[hallId];
   const hallBooths = booths.filter((b) => b.hallId === hallId);
 
   return {

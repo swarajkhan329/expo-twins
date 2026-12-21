@@ -20,13 +20,15 @@ import {
   X,
   Rows3,
   Combine,
+  Building2,
+  Layers,
 } from 'lucide-react';
 import {
   AllocationStatus,
   BoothData,
   BoothTier,
-  HALL_SPECS,
   HallId,
+  HallSpec,
   TIER_PRESETS,
 } from '../types/pureexpo';
 import {
@@ -35,9 +37,11 @@ import {
   GizmoMode,
   GlbBoundsMeasurement,
 } from './ExhibitionScene3D';
+import { HallEditorPanel } from './HallEditorPanel';
 import {
   buildSceneSchemaJSON,
   degToQuaternionY,
+  validateHallCampusOverlap,
   validateHallSpatialRules,
 } from '../utils/validators';
 import { useLang } from '../i18n/LanguageContext';
@@ -45,6 +49,11 @@ import { useLang } from '../i18n/LanguageContext';
 interface WorldEditorViewProps {
   booths: BoothData[];
   activeHall: HallId;
+  hallSpecs: Record<HallId, HallSpec>;
+  multiHallMode: boolean;
+  onUpdateHallSpec: (hallId: HallId, patch: Partial<HallSpec>) => void;
+  onToggleMultiHall: (enabled: boolean) => void;
+  onArrangeHalls: (mode: 'side-by-side' | 'stacked' | 'reset') => void;
   onChangeHall: (hall: HallId) => void;
   onUpdateBooth: (id: string, patch: Partial<BoothData>, skipHistory?: boolean) => void;
   onPushHistorySnapshot: () => void;
@@ -63,6 +72,11 @@ interface WorldEditorViewProps {
 export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   booths,
   activeHall,
+  hallSpecs,
+  multiHallMode,
+  onUpdateHallSpec,
+  onToggleMultiHall,
+  onArrangeHalls,
   onChangeHall,
   onUpdateBooth,
   onPushHistorySnapshot,
@@ -81,6 +95,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(
     booths.find((b) => b.hallId === activeHall)?.id ?? null
   );
+  const [inspectorTab, setInspectorTab] = useState<'booth' | 'hall'>('booth');
   const [viewMode, setViewMode] = useState<'top' | 'perspective'>('perspective');
   const [gizmoMode, setGizmoMode] = useState<GizmoMode>('translate');
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -90,17 +105,22 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   const [glbMeasurement, setGlbMeasurement] = useState<GlbBoundsMeasurement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const hallSpec = HALL_SPECS[activeHall];
+  const hallSpec = hallSpecs[activeHall];
   const maxSliderX = Math.floor(hallSpec.width / 2 - 2);
   const maxSliderZ = Math.floor(hallSpec.depth / 2 - 2);
   const maxPlazaZ = Math.floor(hallSpec.depth / 2 + hallSpec.plazaDepth - 3);
   const hallBooths = useMemo(() => booths.filter((b) => b.hallId === activeHall), [booths, activeHall]);
+  const visibleHallIds: HallId[] = useMemo(
+    () => (multiHallMode ? (['hall-a', 'hall-b'] as HallId[]).filter((id) => hallSpecs[id].enabled) : [activeHall]),
+    [multiHallMode, hallSpecs, activeHall]
+  );
   const selectedBooth = booths.find((b) => b.id === selectedId) ?? hallBooths[0] ?? null;
   const nearestNeighbor = useMemo(() => {
     if (!selectedBooth) return null;
+    const sameHall = booths.filter((b) => b.hallId === selectedBooth.hallId);
     let best: BoothData | null = null;
     let bestDist = Infinity;
-    for (const b of hallBooths) {
+    for (const b of sameHall) {
       if (b.id === selectedBooth.id) continue;
       const dist = Math.hypot(b.posX - selectedBooth.posX, b.posZ - selectedBooth.posZ);
       if (dist < bestDist) {
@@ -109,9 +129,19 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
       }
     }
     return best && bestDist <= 22 ? best : null;
-  }, [hallBooths, selectedBooth]);
-  const spatialReport = useMemo(() => validateHallSpatialRules(booths, activeHall), [booths, activeHall]);
-  const sceneJson = useMemo(() => JSON.stringify(buildSceneSchemaJSON(booths, activeHall), null, 2), [booths, activeHall]);
+  }, [booths, selectedBooth]);
+  const campusOverlap = useMemo(
+    () => multiHallMode && validateHallCampusOverlap(hallSpecs),
+    [multiHallMode, hallSpecs]
+  );
+  const spatialReport = useMemo(
+    () => validateHallSpatialRules(booths, activeHall, hallSpecs[activeHall]),
+    [booths, activeHall, hallSpecs]
+  );
+  const sceneJson = useMemo(
+    () => JSON.stringify(buildSceneSchemaJSON(booths, activeHall, hallSpecs[activeHall]), null, 2),
+    [booths, activeHall, hallSpecs]
+  );
 
   // Keyboard shortcuts: G (move), R (rotate), Esc (select), Ctrl+Z (undo), Ctrl+Shift+Z (redo)
   useEffect(() => {
@@ -195,7 +225,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
       {/* Editor Toolbar */}
       <div className="px-4 lg:px-6 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Hall switch */}
+          {/* Hall switch + Multi-Hall Campus folding toggle */}
           <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
             {(['hall-a', 'hall-b'] as HallId[]).map((hid) => (
               <button
@@ -209,9 +239,21 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                   activeHall === hid ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {HALL_SPECS[hid].name}
+                {hallSpecs[hid].name}
               </button>
             ))}
+            <button
+              onClick={() => onToggleMultiHall(!multiHallMode)}
+              title={t('折叠合馆：同时显示 Hall A 与 Hall B', 'Fold Hall A & Hall B into one campus')}
+              className={`flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                multiHallMode
+                  ? 'bg-[#1D4ED8] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-[#1D4ED8]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              {t('合馆', 'Campus')}
+            </button>
           </div>
 
           {/* Gizmo Tools */}
@@ -307,7 +349,12 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
 
           {/* Validation Summary */}
           <div className="flex items-center gap-1.5 text-xs font-medium pl-1">
-            {spatialReport.valid && spatialReport.warnings.length === 0 ? (
+            {campusOverlap ? (
+              <span className="flex items-center gap-1 text-red-700">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                {t('场馆边界重叠', 'Halls overlap')}
+              </span>
+            ) : spatialReport.valid && spatialReport.warnings.length === 0 ? (
               <span className="flex items-center gap-1 text-emerald-700">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {t('校验通过', 'Valid')}
@@ -375,46 +422,71 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
             </p>
           </div>
           <div className="flex-1 overflow-y-auto p-2 text-xs">
-            <div className="px-2 py-1.5 text-slate-500 font-medium">Exhibition World</div>
-            <div className="pl-3">
-              <div className="flex items-center gap-1 px-2 py-1 text-slate-700 font-medium">
-                <ChevronRight className="w-3 h-3 rotate-90 text-slate-400" />
-                {hallSpec.name} ({hallBooths.length})
-              </div>
-              <div className="pl-4 space-y-0.5 mt-1">
-                {hallBooths.map((b) => {
-                  const hasErr = spatialReport.errors.some((e) => e.path.includes(b.code));
-                  const isSel = selectedBooth?.id === b.id;
-                  return (
-                    <button
-                      key={b.id}
-                      onClick={() => setSelectedId(b.id)}
-                      className={`w-full px-2 py-1.5 rounded-md text-left flex items-center justify-between transition-colors cursor-pointer ${
-                        isSel ? 'bg-[#1D4ED8]/10 text-[#1D4ED8] font-medium' : 'text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <span className="truncate flex items-center gap-1.5">
-                        <span className="font-mono">{b.code}</span>
-                        <span className="text-slate-400">{b.tier}</span>
-                        {b.status === 'Available' && (
-                          <span className="text-[9px] font-semibold text-[#1D4ED8]">{t('招商', 'Open')}</span>
-                        )}
-                        {b.status === 'Reserved' && (
-                          <span className="text-[9px] font-semibold text-amber-700">{t('意向', 'Held')}</span>
-                        )}
-                      </span>
-                      <span
-                        className={`text-[10px] font-mono ${
-                          hasErr ? 'text-red-600 font-semibold' : 'text-slate-400'
-                        }`}
-                      >
-                        {hasErr ? 'ERR' : `${b.width}×${b.depth}`}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="px-2 py-1.5 text-slate-500 font-medium">
+              {multiHallMode ? t('PureExpo 合馆园区', 'PureExpo Campus') : 'Exhibition World'}
             </div>
+            {visibleHallIds.map((hid) => {
+              const hs = hallSpecs[hid];
+              const list = booths.filter((b) => b.hallId === hid);
+              return (
+                <div key={hid} className="pl-3 mb-2">
+                  <button
+                    onClick={() => {
+                      onChangeHall(hid);
+                      setInspectorTab('hall');
+                    }}
+                    className={`w-full flex items-center justify-between px-2 py-1 rounded text-left font-medium cursor-pointer ${
+                      activeHall === hid && inspectorTab === 'hall'
+                        ? 'bg-[#1D4ED8]/10 text-[#1D4ED8]'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1 truncate">
+                      <ChevronRight className="w-3 h-3 rotate-90 text-slate-400 shrink-0" />
+                      {hs.name} ({list.length})
+                    </span>
+                    <Building2 className="w-3 h-3 text-slate-400 shrink-0" />
+                  </button>
+                  <div className="pl-4 space-y-0.5 mt-1">
+                    {list.map((b) => {
+                      const hasErr = spatialReport.errors.some((e) => e.path.includes(b.code));
+                      const isSel = selectedBooth?.id === b.id && inspectorTab === 'booth';
+                      return (
+                        <button
+                          key={b.id}
+                          onClick={() => {
+                            if (b.hallId !== activeHall) onChangeHall(b.hallId);
+                            setSelectedId(b.id);
+                            setInspectorTab('booth');
+                          }}
+                          className={`w-full px-2 py-1.5 rounded-md text-left flex items-center justify-between transition-colors cursor-pointer ${
+                            isSel ? 'bg-[#1D4ED8]/10 text-[#1D4ED8] font-medium' : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="truncate flex items-center gap-1.5">
+                            <span className="font-mono">{b.code}</span>
+                            <span className="text-slate-400">{b.tier}</span>
+                            {b.status === 'Available' && (
+                              <span className="text-[9px] font-semibold text-[#1D4ED8]">{t('招商', 'Open')}</span>
+                            )}
+                            {b.status === 'Reserved' && (
+                              <span className="text-[9px] font-semibold text-amber-700">{t('意向', 'Held')}</span>
+                            )}
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono ${
+                              hasErr ? 'text-red-600 font-semibold' : 'text-slate-400'
+                            }`}
+                          >
+                            {hasErr ? 'ERR' : `${b.width}×${b.depth}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {(spatialReport.errors.length > 0 || spatialReport.warnings.length > 0) && (
@@ -443,8 +515,14 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
             <ExhibitionScene3D
               booths={booths}
               activeHall={activeHall}
+              hallSpecs={hallSpecs}
+              multiHallMode={multiHallMode}
+              onChangeHall={(hid) => onChangeHall(hid)}
               selectedBoothId={selectedBooth?.id ?? null}
-              onSelectBooth={(id) => setSelectedId(id)}
+              onSelectBooth={(id) => {
+                setSelectedId(id);
+                setInspectorTab('booth');
+              }}
               mode="editor"
               showControlsDock={false}
               cameraModeOverride={viewMode}
@@ -466,8 +544,43 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
           )}
         </div>
 
-        {/* Right: Official Property Inspector + GLB Preview */}
+        {/* Right: Official Property Inspector / Hall Editor */}
         <aside className="w-full sm:w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col overflow-y-auto">
+          <div className="px-3 py-2.5 border-b border-slate-200 bg-slate-50/70">
+            <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-200/70 rounded-md">
+              <button
+                onClick={() => setInspectorTab('booth')}
+                className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                  inspectorTab === 'booth' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t('展位编辑', 'Booth Inspector')}
+              </button>
+              <button
+                onClick={() => setInspectorTab('hall')}
+                className={`flex items-center justify-center gap-1 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                  inspectorTab === 'hall' ? 'bg-white text-[#1D4ED8] shadow-xs' : 'text-slate-600 hover:text-[#1D4ED8]'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                {t('场馆编辑器', 'Venue Editor')}
+              </button>
+            </div>
+          </div>
+
+          {inspectorTab === 'hall' ? (
+            <HallEditorPanel
+              hallSpecs={hallSpecs}
+              activeHall={activeHall}
+              multiHallMode={multiHallMode}
+              booths={booths}
+              onSelectHall={onChangeHall}
+              onUpdateHallSpec={onUpdateHallSpec}
+              onToggleMultiHall={onToggleMultiHall}
+              onArrangeHalls={onArrangeHalls}
+            />
+          ) : (
+          <>
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
             <div>
               <h2 className="text-xs font-display font-semibold text-slate-900">{t('官方属性检查器', 'Property Inspector')}</h2>
@@ -813,6 +926,8 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                 </div>
               </div>
             </div>
+          )}
+          </>
           )}
         </aside>
       </div>

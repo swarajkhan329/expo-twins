@@ -183,20 +183,21 @@ export const TIER_PRESETS: Record<Exclude<BoothTier, 'Custom'>, { width: number;
   XL: { width: 12, depth: 12, height: 6.0, price: 30000 },
 };
 
-export const HALL_SPECS: Record<
-  HallId,
-  {
-    id: HallId;
-    name: string;
-    subtitle: string;
-    width: number;
-    depth: number;
-    height: number;
-    crownHeight: number;
-    plazaDepth: number;
-    originX: number;
-  }
-> = {
+export interface HallSpec {
+  id: HallId;
+  name: string;
+  subtitle: string;
+  width: number;
+  depth: number;
+  height: number;
+  crownHeight: number;
+  plazaDepth: number;
+  originX: number;
+  originZ: number;
+  enabled: boolean;
+}
+
+export const DEFAULT_HALL_SPECS: Record<HallId, HallSpec> = {
   'hall-a': {
     id: 'hall-a',
     name: 'Hall A',
@@ -206,7 +207,9 @@ export const HALL_SPECS: Record<
     height: 11,
     crownHeight: 18,
     plazaDepth: 56,
-    originX: 0,
+    originX: -82,
+    originZ: 0,
+    enabled: true,
   },
   'hall-b': {
     id: 'hall-b',
@@ -217,9 +220,13 @@ export const HALL_SPECS: Record<
     height: 11,
     crownHeight: 18,
     plazaDepth: 56,
-    originX: 0,
+    originX: 82,
+    originZ: 0,
+    enabled: true,
   },
 };
+
+export const HALL_SPECS: Record<HallId, HallSpec> = DEFAULT_HALL_SPECS;
 
 export const CAPABILITY_CATALOG: Array<{
   id: string;

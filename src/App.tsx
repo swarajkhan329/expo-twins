@@ -4,7 +4,9 @@ import {
   AuditEntry,
   BoothData,
   CertState,
+  DEFAULT_HALL_SPECS,
   HallId,
+  HallSpec,
   LeadRecord,
   MarketplaceItem,
   MeetingRecord,
@@ -27,11 +29,13 @@ import { EcosystemView } from './components/EcosystemView';
 import { DocsViewer } from './components/DocsViewer';
 import { LanguageProvider, useLang } from './i18n/LanguageContext';
 
-const STORAGE_KEY = 'pureexpo_v3_park_campus_state';
+const STORAGE_KEY = 'pureexpo_v4_multihall_campus_state';
 const MAX_HISTORY = 40;
 
 interface PersistedState {
   booths: BoothData[];
+  hallSpecs?: Record<HallId, HallSpec>;
+  multiHallMode?: boolean;
   leads: LeadRecord[];
   submissions: PackageSubmission[];
   audits: AuditEntry[];
@@ -62,6 +66,10 @@ function AppShell() {
   const [selectedBoothId, setSelectedBoothId] = useState<string | null>(null);
 
   const [booths, setBooths] = useState<BoothData[]>(saved?.booths ?? INITIAL_BOOTHS);
+  const [hallSpecs, setHallSpecs] = useState<Record<HallId, HallSpec>>(
+    saved?.hallSpecs ?? DEFAULT_HALL_SPECS
+  );
+  const [multiHallMode, setMultiHallMode] = useState<boolean>(saved?.multiHallMode ?? false);
   const [historyPast, setHistoryPast] = useState<BoothData[][]>([]);
   const [historyFuture, setHistoryFuture] = useState<BoothData[][]>([]);
 
@@ -94,6 +102,8 @@ function AppShell() {
         STORAGE_KEY,
         JSON.stringify({
           booths,
+          hallSpecs,
+          multiHallMode,
           leads,
           submissions,
           audits,
@@ -105,7 +115,44 @@ function AppShell() {
     } catch {
       // ignore quota errors
     }
-  }, [booths, leads, submissions, audits, favoriteBoothIds, favoriteProductKeys, meetings]);
+  }, [booths, hallSpecs, multiHallMode, leads, submissions, audits, favoriteBoothIds, favoriteProductKeys, meetings]);
+
+  const handleUpdateHallSpec = (hallId: HallId, patch: Partial<HallSpec>) => {
+    setHallSpecs((prev) => ({
+      ...prev,
+      [hallId]: { ...prev[hallId], ...patch },
+    }));
+  };
+
+  const handleToggleMultiHall = (enabled?: boolean) => {
+    setMultiHallMode((prev) => (typeof enabled === 'boolean' ? enabled : !prev));
+  };
+
+  const handleArrangeHalls = (mode: 'side-by-side' | 'stacked' | 'reset') => {
+    if (mode === 'reset') {
+      setHallSpecs(DEFAULT_HALL_SPECS);
+      return;
+    }
+    setMultiHallMode(true);
+    setHallSpecs((prev) => {
+      const a = prev['hall-a'];
+      const b = prev['hall-b'];
+      if (mode === 'side-by-side') {
+        const gap = 22;
+        const total = a.width + gap + b.width;
+        return {
+          'hall-a': { ...a, enabled: true, originX: Math.round(-total / 2 + a.width / 2), originZ: 0 },
+          'hall-b': { ...b, enabled: true, originX: Math.round(total / 2 - b.width / 2), originZ: 0 },
+        };
+      }
+      const gap = 24;
+      const zShift = Math.round((a.depth + gap + b.depth) / 4);
+      return {
+        'hall-a': { ...a, enabled: true, originX: 0, originZ: -zShift },
+        'hall-b': { ...b, enabled: true, originX: 0, originZ: zShift },
+      };
+    });
+  };
 
   const pushHistorySnapshot = useCallback(() => {
     setHistoryPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), booths]);
@@ -491,6 +538,8 @@ function AppShell() {
     setHistoryPast([]);
     setHistoryFuture([]);
     setBooths(INITIAL_BOOTHS);
+    setHallSpecs(DEFAULT_HALL_SPECS);
+    setMultiHallMode(false);
     setLeads(INITIAL_LEADS);
     setSubmissions(INITIAL_SUBMISSIONS);
     setAudits(INITIAL_AUDITS);
@@ -632,7 +681,7 @@ function AppShell() {
   };
 
   const handleExportActiveScene = () => {
-    const data = JSON.stringify(buildSceneSchemaJSON(booths, activeHall), null, 2);
+    const data = JSON.stringify(buildSceneSchemaJSON(booths, activeHall, hallSpecs[activeHall]), null, 2);
     const blob = new Blob([data], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -700,6 +749,9 @@ function AppShell() {
           <WorldVisitorView
             booths={booths}
             activeHall={activeHall}
+            hallSpecs={hallSpecs}
+            multiHallMode={multiHallMode}
+            onToggleMultiHall={() => handleToggleMultiHall()}
             onChangeHall={setActiveHall}
             selectedBoothId={selectedBoothId}
             onSelectBooth={setSelectedBoothId}
@@ -721,6 +773,11 @@ function AppShell() {
           <WorldEditorView
             booths={booths}
             activeHall={activeHall}
+            hallSpecs={hallSpecs}
+            multiHallMode={multiHallMode}
+            onUpdateHallSpec={handleUpdateHallSpec}
+            onToggleMultiHall={handleToggleMultiHall}
+            onArrangeHalls={handleArrangeHalls}
             onChangeHall={setActiveHall}
             onUpdateBooth={handleUpdateBooth}
             onPushHistorySnapshot={pushHistorySnapshot}

@@ -1246,3 +1246,154 @@ export function createBannerFlagTexture(variant: 0 | 1 | 2, hallCode: string, ma
   tex.anisotropy = maxAnisotropy;
   return tex;
 }
+
+/** Crisp top-down floor plan roof card showing exhibitor company name, booth code, and vector icon */
+export function createPlanLabelTexture(
+  code: string,
+  companyName: string,
+  equipmentKind: string,
+  accentColor: string,
+  status: 'Allocated' | 'Reserved' | 'Available',
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 384;
+  const [c, ctx] = makeCanvas(w, h);
+
+  const isAvail = status === 'Available';
+  const isResv = status === 'Reserved';
+  const primary = isResv ? '#d97706' : isAvail ? '#1d4ed8' : accentColor;
+
+  // Card background
+  ctx.fillStyle = isAvail ? '#eff6ff' : isResv ? '#fffbeb' : '#ffffff';
+  ctx.beginPath();
+  ctx.roundRect(10, 10, w - 20, h - 20, 28);
+  ctx.fill();
+
+  // Crisp perimeter border
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = isAvail || isResv ? 8 : 10;
+  if (isAvail || isResv) ctx.setLineDash([20, 12]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Solid header band
+  ctx.fillStyle = primary;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, w - 20, 82, [28, 28, 0, 0]);
+  ctx.fill();
+
+  // Booth code in header
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 40px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(code, 34, 52);
+
+  // Status tag right in header
+  ctx.textAlign = 'right';
+  ctx.font = '700 28px "Plus Jakarta Sans", "PingFang SC", sans-serif';
+  ctx.fillText(isAvail ? '招商中' : isResv ? '意向锁定' : '已入驻', w - 34, 52);
+
+  // Centered circular icon badge
+  const ix = w / 2;
+  const iy = 184;
+  ctx.fillStyle = primary + '1c';
+  ctx.beginPath();
+  ctx.arc(ix, iy, 58, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Crisp procedural vector icon inside circle
+  ctx.save();
+  ctx.translate(ix, iy);
+  ctx.strokeStyle = primary;
+  ctx.fillStyle = primary;
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (isAvail || isResv) {
+    // Plus / bookmark icon for placeholder booths
+    ctx.beginPath();
+    ctx.moveTo(-22, 0);
+    ctx.lineTo(22, 0);
+    ctx.moveTo(0, -22);
+    ctx.lineTo(0, 22);
+    ctx.stroke();
+  } else if (equipmentKind === 'robot-arm') {
+    // 6-axis industrial robot arm silhouette
+    ctx.beginPath();
+    ctx.moveTo(-22, 26);
+    ctx.lineTo(22, 26);
+    ctx.moveTo(0, 26);
+    ctx.lineTo(-14, -4);
+    ctx.lineTo(14, -22);
+    ctx.lineTo(28, -8);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-14, -4, 6, 0, Math.PI * 2);
+    ctx.arc(14, -22, 6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (equipmentKind === 'cnc-machine') {
+    // CNC machining center frame + spindle
+    ctx.strokeRect(-26, -24, 52, 48);
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.lineTo(0, 4);
+    ctx.moveTo(-14, 14);
+    ctx.lineTo(14, 14);
+    ctx.stroke();
+  } else if (equipmentKind === 'conveyor-cell') {
+    // Conveyor belt with rollers
+    ctx.beginPath();
+    ctx.roundRect(-30, -8, 60, 20, 10);
+    ctx.stroke();
+    ctx.fillRect(-10, -26, 20, 14);
+  } else if (equipmentKind === 'agv-fleet') {
+    // AMR mobile robot chassis
+    ctx.strokeRect(-28, -14, 56, 28);
+    ctx.beginPath();
+    ctx.arc(-16, 20, 7, 0, Math.PI * 2);
+    ctx.arc(16, 20, 7, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (equipmentKind === 'lidar-totem') {
+    // Sensor totem & radar waves
+    ctx.beginPath();
+    ctx.arc(0, 8, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 8, 21, -Math.PI * 0.85, -Math.PI * 0.15);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 8, 32, -Math.PI * 0.8, -Math.PI * 0.2);
+    ctx.stroke();
+  } else {
+    // Digital twin screen / dashboard
+    ctx.strokeRect(-26, -22, 52, 34);
+    ctx.beginPath();
+    ctx.moveTo(-14, 22);
+    ctx.lineTo(14, 22);
+    ctx.moveTo(0, 12);
+    ctx.lineTo(0, 22);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Company / Exhibitor Name (crisp wrap or ellipsis)
+  ctx.fillStyle = '#0f172a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const label = isAvail ? '虚位以待 · 点击预约' : companyName;
+  const fontSize = label.length > 18 ? 30 : label.length > 12 ? 36 : 42;
+  ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "PingFang SC", sans-serif`;
+  const clipped = label.length > 22 ? label.slice(0, 21) + '…' : label;
+  ctx.fillText(clipped, w / 2, 304);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
