@@ -12,9 +12,15 @@ import {
   CheckCircle2,
   MapPin,
   Receipt,
+  Bookmark,
+  BookmarkCheck,
+  Clock,
+  Trash2,
 } from 'lucide-react';
-import { BoothData, HALL_SPECS, HallId, LeadRecord } from '../types/pureexpo';
-import { ExhibitionScene3D } from './ExhibitionScene3D';
+import { BoothData, HALL_SPECS, HallId, LeadRecord, MeetingRecord } from '../types/pureexpo';
+import { ExhibitionScene3D, TeleportRequest } from './ExhibitionScene3D';
+import { CameraPose2D, HallMinimap } from './HallMinimap';
+import { LiveVideoRoomModal } from './LiveVideoRoomModal';
 import { degToQuaternionY } from '../utils/validators';
 import { AgentTurnContext, QuoteDraft, runAgentTurn } from '../utils/quotingAgent';
 import { useLang } from '../i18n/LanguageContext';
@@ -27,6 +33,14 @@ interface WorldVisitorViewProps {
   onSelectBooth: (id: string | null) => void;
   onToggleAnimation: (boothId: string) => void;
   onSubmitLead: (lead: Omit<LeadRecord, 'id' | 'createdAt' | 'status'>) => void;
+  favoriteBoothIds: string[];
+  favoriteProductKeys: string[];
+  onToggleFavoriteBooth: (boothId: string) => void;
+  onToggleFavoriteProduct: (boothId: string, productId: string) => void;
+  meetings: MeetingRecord[];
+  onAddMeeting: (meeting: Omit<MeetingRecord, 'id' | 'status'>) => void;
+  onUpdateMeetingNotes: (meetingId: string, notes: string, markCompleted: boolean) => void;
+  onRemoveMeeting: (meetingId: string) => void;
 }
 
 interface ChatMessage {
@@ -34,6 +48,7 @@ interface ChatMessage {
   text: string;
   quote?: QuoteDraft;
   savedLead?: boolean;
+  matchedRuleTrigger?: string;
 }
 
 export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
@@ -44,24 +59,45 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
   onSelectBooth,
   onToggleAnimation,
   onSubmitLead,
+  favoriteBoothIds,
+  favoriteProductKeys,
+  onToggleFavoriteBooth,
+  onToggleFavoriteProduct,
+  meetings,
+  onAddMeeting,
+  onUpdateMeetingNotes,
+  onRemoveMeeting,
 }) => {
   const { lang, t } = useLang();
   const [drawerTab, setDrawerTab] = useState<'overview' | 'agent' | 'video'>('overview');
+  const [showSavedPanel, setShowSavedPanel] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatLog, setChatLog] = useState<Record<string, ChatMessage[]>>({});
   const [agentCtx, setAgentCtx] = useState<Record<string, AgentTurnContext>>({});
-  const [rtcState, setRtcState] = useState<'idle' | 'connecting' | 'connected'>('idle');
   const [leadName, setLeadName] = useState('');
   const [leadOrg, setLeadOrg] = useState('');
   const [leadEmail, setLeadEmail] = useState('');
   const [leadNote, setLeadNote] = useState('');
   const [leadSaved, setLeadSaved] = useState(false);
 
+  // Minimap & camera state
+  const [cameraPose, setCameraPose] = useState<CameraPose2D>({ x: 0, z: 38, yaw: 0 });
+  const [teleportTarget, setTeleportTarget] = useState<TeleportRequest | null>(null);
+
+  // LiveKit Video Room modal & Meeting booking
+  const [activeVideoRoom, setActiveVideoRoom] = useState<{
+    booth: BoothData;
+    meeting: MeetingRecord | null;
+  } | null>(null);
+  const [meetingTime, setMeetingTime] = useState('2026-12-22 14:00');
+  const [meetingTopic, setMeetingTopic] = useState('');
+  const [meetingBooked, setMeetingBooked] = useState(false);
+
   const selectedBooth = booths.find((b) => b.id === selectedBoothId) ?? null;
 
   useEffect(() => {
-    setRtcState('idle');
     setLeadSaved(false);
+    setMeetingBooked(false);
     if (selectedBooth && !chatLog[selectedBooth.id]) {
       setChatLog((prev) => ({
         ...prev,
@@ -77,6 +113,10 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
       }));
     }
   }, [selectedBoothId]);
+
+  const handleTeleport = (x: number, z: number, yaw?: number) => {
+    setTeleportTarget({ x, z, yaw, token: Date.now() });
+  };
 
   const handleSendChat = (textOverride?: string) => {
     if (!selectedBooth) return;
@@ -96,7 +136,12 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
       [selectedBooth.id]: [
         ...(prev[selectedBooth.id] ?? [{ role: 'agent', text: selectedBooth.agent.greeting }]),
         { role: 'visitor', text },
-        { role: 'agent', text: turn.reply, quote: turn.quote },
+        {
+          role: 'agent',
+          text: turn.reply,
+          quote: turn.quote,
+          matchedRuleTrigger: turn.matchedRuleTrigger,
+        },
       ],
     }));
     if (!textOverride) setChatInput('');
@@ -139,7 +184,47 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
     setLeadNote('');
   };
 
+  const handleBookMeeting = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBooth || !meetingTime.trim()) return;
+    onAddMeeting({
+      boothId: selectedBooth.id,
+      boothCode: selectedBooth.code,
+      companyName: selectedBooth.companyName,
+      repName: selectedBooth.onlineSalesRep,
+      scheduledAt: meetingTime.trim(),
+      topic: meetingTopic.trim() || selectedBooth.screenHeadline,
+      notes: '',
+    });
+    setMeetingBooked(true);
+    setMeetingTopic('');
+  };
+
+  const jumpToBooth = (booth: BoothData) => {
+    if (booth.hallId !== activeHall) onChangeHall(booth.hallId);
+    onSelectBooth(booth.id);
+    setDrawerTab('overview');
+    setShowSavedPanel(false);
+    const rad = (booth.rotY * Math.PI) / 180;
+    const dist = Math.max(booth.depth / 2 + 4.5, 6);
+    const tx = booth.posX + Math.sin(rad) * dist;
+    const tz = booth.posZ + Math.cos(rad) * dist;
+    const yawToBooth = Math.atan2(-(booth.posX - tx), -(booth.posZ - tz));
+    handleTeleport(tx, tz, yawToBooth);
+  };
+
   const hallBooths = booths.filter((b) => b.hallId === activeHall);
+  const savedBooths = booths.filter((b) => favoriteBoothIds.includes(b.id));
+  const savedProducts = favoriteProductKeys
+    .map((key) => {
+      const [bId, pId] = key.split('::');
+      const b = booths.find((x) => x.id === bId);
+      const p = b?.products.find((x) => x.id === pId);
+      return b && p ? { key, booth: b, product: p } : null;
+    })
+    .filter((x): x is { key: string; booth: BoothData; product: BoothData['products'][number] } => Boolean(x));
+
+  const savedTotalCount = savedBooths.length + savedProducts.length + meetings.filter((m) => m.status === 'Scheduled').length;
 
   return (
     <div className="relative flex w-full h-[calc(100vh-61px)] overflow-hidden">
@@ -155,46 +240,240 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
           onSelectBooth={(id) => {
             onSelectBooth(id);
             setDrawerTab('overview');
+            setShowSavedPanel(false);
           }}
           mode="visitor"
+          teleportTarget={teleportTarget}
+          onCameraPoseChange={setCameraPose}
         />
 
-        {!selectedBooth && (
-          <div className="hidden lg:block absolute top-4 right-4 z-10 w-64 bg-white/95 border border-slate-200 rounded-lg shadow-xs overflow-hidden">
-            <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-display font-semibold text-slate-900">
-                {HALL_SPECS[activeHall].name} {t('展位导航', 'Directory')}
+        {/* Interactive 2D Floorplan Minimap */}
+        <div className="hidden md:block absolute bottom-4 left-4 z-10">
+          <HallMinimap
+            hallId={activeHall}
+            booths={booths}
+            selectedBoothId={selectedBoothId}
+            cameraPose={cameraPose}
+            onTeleport={handleTeleport}
+            onSelectBooth={(id) => {
+              onSelectBooth(id);
+              setDrawerTab('overview');
+              setShowSavedPanel(false);
+            }}
+          />
+        </div>
+
+        {/* Top-right Saved & Directory cluster */}
+        {!selectedBooth && !showSavedPanel && (
+          <div className="hidden lg:flex flex-col gap-2.5 absolute top-4 right-4 z-10 w-64">
+            <button
+              onClick={() => setShowSavedPanel(true)}
+              className="w-full px-3.5 py-2 bg-white/95 hover:bg-white border border-slate-200 rounded-lg shadow-xs flex items-center justify-between text-xs font-medium text-slate-900 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Bookmark className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                {t('我的收藏与日程', 'Saved & Schedule')}
               </span>
-              <span className="text-xs font-mono text-slate-500 tabular-nums">{hallBooths.length}</span>
-            </div>
-            <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-              {hallBooths.map((b) => (
-                <button
-                  key={b.id}
-                  onClick={() => {
-                    onSelectBooth(b.id);
-                    setDrawerTab('overview');
-                  }}
-                  className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-semibold text-slate-900">{b.code}</span>
-                      <span className="text-xs text-slate-500">{b.tier}</span>
+              <span className="font-mono text-slate-500 tabular-nums">{savedTotalCount}</span>
+            </button>
+
+            <div className="bg-white/95 border border-slate-200 rounded-lg shadow-xs overflow-hidden">
+              <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                <span className="text-xs font-display font-semibold text-slate-900">
+                  {HALL_SPECS[activeHall].name} {t('展位导航', 'Directory')}
+                </span>
+                <span className="text-xs font-mono text-slate-500 tabular-nums">{hallBooths.length}</span>
+              </div>
+              <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                {hallBooths.map((b) => (
+                  <button
+                    key={b.id}
+                    onClick={() => jumpToBooth(b)}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-semibold text-slate-900">{b.code}</span>
+                        <span className="text-xs text-slate-500">{b.tier}</span>
+                      </div>
+                      <p className="text-xs text-slate-600 truncate mt-0.5">{b.companyName}</p>
                     </div>
-                    <p className="text-xs text-slate-600 truncate mt-0.5">{b.companyName}</p>
-                  </div>
-                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                </button>
-              ))}
-            </div>
-            <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500">
-              {t('点击展位触发声明式交互与动画', 'Click a booth to inspect & trigger animation')}
+                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+              <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500">
+                {t('点击展位触发声明式交互与动画', 'Click a booth to inspect & trigger animation')}
+              </div>
             </div>
           </div>
         )}
       </div>
 
+      {/* Saved Favorites & Meeting Schedule Drawer */}
+      {showSavedPanel && !selectedBooth && (
+        <aside className="w-full sm:w-[400px] shrink-0 h-full bg-white border-l border-slate-200 flex flex-col z-20">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 className="font-display font-bold text-base text-slate-900">
+                {t('我的收藏与会议日程', 'Saved Favorites & Meetings')}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {t('本地持久化存储 · 一键直达 3D 展位或会议室', 'Stored locally · jump straight to booths or calls')}
+              </p>
+            </div>
+            <button
+              onClick={() => setShowSavedPanel(false)}
+              aria-label={t('关闭面板', 'Close panel')}
+              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+            {/* Scheduled Meetings */}
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center justify-between mb-2.5">
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                  {t('已预约视频会议', 'Scheduled Video Meetings')}
+                </span>
+                <span className="font-mono text-slate-500 tabular-nums">{meetings.length}</span>
+              </h3>
+              {meetings.length === 0 ? (
+                <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-md p-3">
+                  {t('暂无预约。进入任意展位“视频直播”页签即可预约一对一会议。', 'No meetings yet. Open any booth’s Live tab to schedule a 1:1 session.')}
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {meetings.map((m) => {
+                    const targetBooth = booths.find((b) => b.id === m.boothId);
+                    return (
+                      <div key={m.id} className="p-3 border border-slate-200 rounded-md bg-white space-y-2 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate">
+                              {m.boothCode} · {m.companyName}
+                            </div>
+                            <div className="text-slate-500 mt-0.5 flex items-center gap-1.5 font-mono tabular-nums">
+                              <Clock className="w-3 h-3" />
+                              {m.scheduledAt} · {m.status}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => onRemoveMeeting(m.id)}
+                            aria-label={t('移除会议', 'Remove meeting')}
+                            className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <p className="text-slate-700">{m.topic}</p>
+                        {m.notes && (
+                          <p className="text-[11px] text-slate-500 bg-slate-50 p-2 rounded border border-slate-100 line-clamp-2">
+                            {m.notes}
+                          </p>
+                        )}
+                        {targetBooth && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              onClick={() => setActiveVideoRoom({ booth: targetBooth, meeting: m })}
+                              className="flex-1 py-1.5 bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-medium rounded transition-colors cursor-pointer"
+                            >
+                              {t('进入视频会议室', 'Join Video Room')}
+                            </button>
+                            <button
+                              onClick={() => jumpToBooth(targetBooth)}
+                              className="px-2.5 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 rounded cursor-pointer"
+                            >
+                              {t('定位', 'Locate')}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Favorite Booths */}
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center justify-between mb-2.5">
+                <span>{t('收藏展位', 'Saved Booths')}</span>
+                <span className="font-mono text-slate-500 tabular-nums">{savedBooths.length}</span>
+              </h3>
+              {savedBooths.length === 0 ? (
+                <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-md p-3">
+                  {t('点击展位右上角书签即可收藏。', 'Bookmark any booth header to save it here.')}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
+                  {savedBooths.map((b) => (
+                    <div key={b.id} className="p-3 flex items-center justify-between gap-2 text-xs">
+                      <button
+                        onClick={() => jumpToBooth(b)}
+                        className="min-w-0 text-left hover:text-[#1D4ED8] cursor-pointer"
+                      >
+                        <div className="font-semibold text-slate-900 truncate">
+                          {b.code} · {b.companyName}
+                        </div>
+                        <div className="text-slate-500 truncate mt-0.5">{b.industry}</div>
+                      </button>
+                      <button
+                        onClick={() => onToggleFavoriteBooth(b.id)}
+                        aria-label={t('取消收藏', 'Remove bookmark')}
+                        className="p-1 text-slate-400 hover:text-slate-900 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Favorite Products */}
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center justify-between mb-2.5">
+                <span>{t('收藏产品 SKU', 'Saved Products')}</span>
+                <span className="font-mono text-slate-500 tabular-nums">{savedProducts.length}</span>
+              </h3>
+              {savedProducts.length === 0 ? (
+                <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-md p-3">
+                  {t('可在展位“展品规格”页签收藏感兴趣的产品。', 'Bookmark products in any booth’s Specs tab.')}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
+                  {savedProducts.map(({ key, booth: b, product: p }) => (
+                    <div key={key} className="p-3 flex items-start justify-between gap-2 text-xs">
+                      <button
+                        onClick={() => jumpToBooth(b)}
+                        className="min-w-0 text-left hover:text-[#1D4ED8] cursor-pointer"
+                      >
+                        <div className="font-semibold text-slate-900 truncate">{p.name}</div>
+                        <div className="text-slate-500 font-mono mt-0.5 tabular-nums">
+                          {p.sku} · {b.code} · {p.priceRange}
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => onToggleFavoriteProduct(b.id, p.id)}
+                        aria-label={t('取消收藏产品', 'Remove saved product')}
+                        className="p-1 text-slate-400 hover:text-slate-900 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+      )}
+
+      {/* Selected Booth Drawer */}
       {selectedBooth && (
         <aside className="w-full sm:w-[420px] shrink-0 h-full bg-white border-l border-slate-200 flex flex-col z-20">
           <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
@@ -209,13 +488,31 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">{selectedBooth.industry}</p>
             </div>
-            <button
-              onClick={() => onSelectBooth(null)}
-              aria-label={t('关闭展位面板', 'Close drawer')}
-              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors shrink-0 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={() => onToggleFavoriteBooth(selectedBooth.id)}
+                aria-label={t('收藏展位', 'Bookmark booth')}
+                title={favoriteBoothIds.includes(selectedBooth.id) ? t('已收藏展位', 'Saved') : t('收藏展位', 'Save booth')}
+                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                  favoriteBoothIds.includes(selectedBooth.id)
+                    ? 'text-[#1D4ED8] bg-[#1D4ED8]/10'
+                    : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                {favoriteBoothIds.includes(selectedBooth.id) ? (
+                  <BookmarkCheck className="w-4 h-4" />
+                ) : (
+                  <Bookmark className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                onClick={() => onSelectBooth(null)}
+                aria-label={t('关闭展位面板', 'Close drawer')}
+                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50/70">
@@ -298,22 +595,42 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
                     {t('授权产品目录', 'Product Catalog')} ({selectedBooth.products.length})
                   </h3>
                   <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
-                    {selectedBooth.products.map((prod) => (
-                      <div key={prod.id} className="p-3">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-900">{prod.name}</span>
-                          <span className="text-xs font-mono text-slate-500">{prod.sku}</span>
+                    {selectedBooth.products.map((prod) => {
+                      const isSavedProd = favoriteProductKeys.includes(`${selectedBooth.id}::${prod.id}`);
+                      return (
+                        <div key={prod.id} className="p-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-baseline gap-2">
+                                <span className="text-sm font-semibold text-slate-900">{prod.name}</span>
+                                <span className="text-xs font-mono text-slate-500">{prod.sku}</span>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => onToggleFavoriteProduct(selectedBooth.id, prod.id)}
+                              aria-label={t('收藏产品', 'Save product')}
+                              className={`p-1 rounded shrink-0 cursor-pointer ${
+                                isSavedProd ? 'text-[#1D4ED8]' : 'text-slate-400 hover:text-slate-900'
+                              }`}
+                            >
+                              {isSavedProd ? (
+                                <BookmarkCheck className="w-3.5 h-3.5" />
+                              ) : (
+                                <Bookmark className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <p className="text-xs text-slate-600 mt-1">{prod.specs}</p>
+                          <div className="flex items-center gap-2 text-xs text-slate-500 mt-2 tabular-nums">
+                            <span>{prod.priceRange}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{prod.leadTime}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{prod.stockStatus}</span>
+                          </div>
                         </div>
-                        <p className="text-xs text-slate-600 mt-1">{prod.specs}</p>
-                        <div className="flex items-center gap-2 text-xs text-slate-500 mt-2 tabular-nums">
-                          <span>{prod.priceRange}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{prod.leadTime}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{prod.stockStatus}</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -378,7 +695,7 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
                     <span className="text-[11px] font-mono text-slate-500">{selectedBooth.agent.openness}</span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {t('Mode A · 多轮产品报价引擎（实时读取展位 SKU 目录）', 'Mode A · Multi-turn Quoting Engine (live booth catalog)')}
+                    {t('Mode A · 规则引擎 + 多轮报价（含自定义关键词规则）', 'Mode A · Deterministic Rules + Multi-Turn Quoting')}
                   </p>
                 </div>
 
@@ -409,6 +726,11 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
                           }`}
                         >
                           {msg.text.replace(/\*\*/g, '')}
+                          {msg.matchedRuleTrigger && (
+                            <div className="mt-1.5 pt-1.5 border-t border-slate-200/80 text-[10px] font-mono text-slate-500">
+                              {t('命中自定义规则：', 'Matched rule: ')}{msg.matchedRuleTrigger}
+                            </div>
+                          )}
                         </div>
 
                         {msg.quote && (
@@ -475,7 +797,7 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
             )}
 
             {drawerTab === 'video' && (
-              <div className="space-y-5">
+              <div className="space-y-4">
                 <div className="border border-slate-200 rounded-md p-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-900">Mode B · LiveKit 1:1</span>
@@ -485,52 +807,55 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
                   </div>
                   <p className="text-xs text-slate-600 mt-1.5">{selectedBooth.onlineSalesRep}</p>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    {t('独立 SFU 双向音视频转发，不经过 3D 世界服务器。', 'Dedicated SFU media plane decoupled from the 3D world server.')}
+                    {t('独立 SFU 双向音视频转发，内置会议纪要与线索同步。', 'Dedicated SFU media plane with structured meeting notes and lead sync.')}
                   </p>
 
                   {selectedBooth.capabilitiesGranted['video.call'] ? (
-                    <div className="mt-3">
-                      {rtcState === 'idle' && (
-                        <button
-                          onClick={() => {
-                            if (!selectedBooth.repAvailable) {
-                              setDrawerTab('overview');
-                              return;
-                            }
-                            setRtcState('connecting');
-                            setTimeout(() => setRtcState('connected'), 700);
-                          }}
-                          className="w-full py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
-                        >
-                          {selectedBooth.repAvailable
-                            ? t('模拟发起 LiveKit 视频通话', 'Start Simulated LiveKit Call')
-                            : t('坐席离线，前往预约表单', 'Offline — Schedule Demo')}
-                        </button>
-                      )}
-                      {rtcState === 'connecting' && (
-                        <div className="p-3 bg-slate-50 border border-slate-200 rounded text-xs text-slate-600 text-center">
-                          {t('正在申请短期 Room Token...', 'Requesting short-lived room token...')}
-                        </div>
-                      )}
-                      {rtcState === 'connected' && (
-                        <div className="space-y-2.5">
-                          <div className="bg-slate-900 text-white rounded-md p-4 text-center">
-                            <p className="text-xs font-mono text-slate-300">ROOM: booth-{selectedBooth.code.toLowerCase()}</p>
-                            <p className="text-sm font-medium mt-1">{selectedBooth.onlineSalesRep}</p>
-                          </div>
-                          <button
-                            onClick={() => setRtcState('idle')}
-                            className="w-full py-1.5 text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 rounded-md cursor-pointer"
-                          >
-                            {t('结束通话', 'End Call')}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    <button
+                      onClick={() => setActiveVideoRoom({ booth: selectedBooth, meeting: null })}
+                      className="mt-3 w-full py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
+                    >
+                      {t('打开 LiveKit 模拟视频会议室', 'Open Simulated Video Room')}
+                    </button>
                   ) : (
                     <div className="mt-3 p-2.5 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800">
                       {t('未授予 video.call 能力授权（Default Deny）。', 'video.call capability is denied for this booth.')}
                     </div>
+                  )}
+                </div>
+
+                {/* Book 1:1 Meeting into Visitor Schedule */}
+                <div className="border border-slate-200 rounded-md p-4 space-y-2.5">
+                  <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                    {t('预约一对一视频会议', 'Schedule 1:1 Video Meeting')}
+                  </h3>
+                  {meetingBooked ? (
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded text-xs text-emerald-800 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      {t('已加入“我的收藏与日程”', 'Added to Saved & Schedule')}
+                    </div>
+                  ) : (
+                    <form onSubmit={handleBookMeeting} className="space-y-2 text-xs">
+                      <input
+                        value={meetingTime}
+                        onChange={(e) => setMeetingTime(e.target.value)}
+                        placeholder="YYYY-MM-DD HH:MM"
+                        className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                      />
+                      <input
+                        value={meetingTopic}
+                        onChange={(e) => setMeetingTopic(e.target.value)}
+                        placeholder={t('沟通议题（可选）', 'Discussion topic (optional)')}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                      />
+                      <button
+                        type="submit"
+                        className="w-full py-1.5 font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md cursor-pointer"
+                      >
+                        {t('添加到会议日程', 'Add to Schedule')}
+                      </button>
+                    </form>
                   )}
                 </div>
 
@@ -558,6 +883,17 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
             )}
           </div>
         </aside>
+      )}
+
+      {/* Simulated LiveKit Video Room Modal */}
+      {activeVideoRoom && (
+        <LiveVideoRoomModal
+          booth={activeVideoRoom.booth}
+          meeting={activeVideoRoom.meeting}
+          onClose={() => setActiveVideoRoom(null)}
+          onSaveLead={onSubmitLead}
+          onUpdateMeetingNotes={onUpdateMeetingNotes}
+        />
       )}
     </div>
   );

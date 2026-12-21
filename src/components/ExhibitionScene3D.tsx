@@ -36,6 +36,13 @@ export interface GlbBoundsMeasurement {
 
 export type GizmoMode = 'select' | 'translate' | 'rotate';
 
+export interface TeleportRequest {
+  x: number;
+  z: number;
+  yaw?: number;
+  token: number;
+}
+
 interface ExhibitionScene3DProps {
   booths: BoothData[];
   activeHall: HallId;
@@ -51,6 +58,8 @@ interface ExhibitionScene3DProps {
   onDragTransform?: (boothId: string, patch: { posX?: number; posZ?: number; rotY?: number }) => void;
   customGlb?: CustomGlbPreview | null;
   onGlbMeasured?: (m: GlbBoundsMeasurement | null) => void;
+  teleportTarget?: TeleportRequest | null;
+  onCameraPoseChange?: (pose: { x: number; z: number; yaw: number }) => void;
 }
 
 const isSoftwareWebGL = () => {
@@ -85,6 +94,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   onDragTransform,
   customGlb = null,
   onGlbMeasured,
+  teleportTarget = null,
+  onCameraPoseChange,
 }) => {
   const { t } = useLang();
   const mountRef = useRef<HTMLDivElement>(null);
@@ -93,7 +104,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   const [showAisles, setShowAisles] = useState(mode === 'editor');
   const [animRunning, setAnimRunning] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(false);
-  const [cameraPreset, setCameraPreset] = useState<'overview' | 'atrium' | 'top'>(
+  const [cameraPreset, setCameraPreset] = useState<'overview' | 'walk' | 'top'>(
     cameraModeOverride === 'top' ? 'top' : mode === 'editor' ? 'top' : 'overview'
   );
   const [webglLost, setWebglLost] = useState(false);
@@ -110,8 +121,27 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   const onGlbMeasuredRef = useRef(onGlbMeasured);
   onGlbMeasuredRef.current = onGlbMeasured;
 
+  const onCameraPoseChangeRef = useRef(onCameraPoseChange);
+  onCameraPoseChangeRef.current = onCameraPoseChange;
+
   const animRunningRef = useRef(animRunning);
   animRunningRef.current = animRunning;
+
+  const cameraPresetRef = useRef(cameraPreset);
+  cameraPresetRef.current = cameraPreset;
+
+  const activeHallRef = useRef(activeHall);
+  activeHallRef.current = activeHall;
+
+  // First-person walkthrough state
+  const walkStateRef = useRef({
+    yaw: 0,
+    pitch: -0.04,
+    keys: new Set<string>(),
+    looking: false,
+    lastX: 0,
+    lastY: 0,
+  });
 
   const draggingGizmoRef = useRef(false);
   const loadedGlbCacheRef = useRef<{ url: string; root: THREE.Group; triangles: number } | null>(null);
@@ -345,9 +375,15 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
+      if (cameraPresetRef.current === 'walk' && !draggingGizmoRef.current) {
+        walkStateRef.current.looking = true;
+        walkStateRef.current.lastX = e.clientX;
+        walkStateRef.current.lastY = e.clientY;
+      }
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      walkStateRef.current.looking = false;
       if (draggingGizmoRef.current) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
       const refs = sceneRefs.current;
@@ -369,6 +405,19 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (cameraPresetRef.current === 'walk' && walkStateRef.current.looking) {
+        const dx = e.clientX - walkStateRef.current.lastX;
+        const dy = e.clientY - walkStateRef.current.lastY;
+        walkStateRef.current.lastX = e.clientX;
+        walkStateRef.current.lastY = e.clientY;
+        walkStateRef.current.yaw -= dx * 0.0045;
+        walkStateRef.current.pitch = Math.max(
+          -0.55,
+          Math.min(0.45, walkStateRef.current.pitch - dy * 0.0035)
+        );
+        renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
       if (draggingGizmoRef.current) return;
       const refs = sceneRefs.current;
       if (!refs) return;
@@ -380,9 +429,29 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
     };
 
+    const onPointerLeave = () => {
+      walkStateRef.current.looking = false;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        walkStateRef.current.keys.add(k);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      walkStateRef.current.keys.delete(e.key.toLowerCase());
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -416,6 +485,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       frameId = window.setTimeout(poll, 8);
     }
 
+    let lastPoseReport = 0;
+
     function tick() {
       if (disposed) return;
       const refs = sceneRefs.current;
@@ -423,18 +494,75 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       const elapsed = clock.elapsedTime;
 
       if (refs) {
-        if (refs.cameraGoal && !draggingGizmoRef.current) {
-          const factor = 1 - Math.exp(-5.5 * delta);
-          camera.position.lerp(_vec3A.copy(refs.cameraGoal.pos), factor);
-          controls.target.lerp(_vec3B.copy(refs.cameraGoal.target), factor);
-          if (
-            camera.position.distanceTo(refs.cameraGoal.pos) < 0.15 &&
-            controls.target.distanceTo(refs.cameraGoal.target) < 0.15
-          ) {
-            refs.cameraGoal = null;
+        if (cameraPresetRef.current === 'walk') {
+          controls.enabled = false;
+          const ws = walkStateRef.current;
+          if (ws.keys.has('q')) ws.yaw += 1.65 * delta;
+          if (ws.keys.has('e')) ws.yaw -= 1.65 * delta;
+
+          const speed = 9.5;
+          let fwd = 0;
+          let strafe = 0;
+          if (ws.keys.has('w') || ws.keys.has('arrowup')) fwd += 1;
+          if (ws.keys.has('s') || ws.keys.has('arrowdown')) fwd -= 1;
+          if (ws.keys.has('d') || ws.keys.has('arrowright')) strafe += 1;
+          if (ws.keys.has('a') || ws.keys.has('arrowleft')) strafe -= 1;
+
+          if (fwd !== 0 || strafe !== 0) {
+            const len = Math.hypot(fwd, strafe);
+            fwd /= len;
+            strafe /= len;
+            const sinY = Math.sin(ws.yaw);
+            const cosY = Math.cos(ws.yaw);
+            const dx = (-sinY * fwd + cosY * strafe) * speed * delta;
+            const dz = (-cosY * fwd - sinY * strafe) * speed * delta;
+            const hall = HALL_SPECS[activeHallRef.current];
+            camera.position.x = Math.max(-hall.width / 2 + 1.5, Math.min(hall.width / 2 - 1.5, camera.position.x + dx));
+            camera.position.z = Math.max(-hall.depth / 2 + 1.5, Math.min(hall.depth / 2 - 1.5, camera.position.z + dz));
           }
+          camera.position.y = 1.68;
+
+          const lookDirX = -Math.sin(ws.yaw) * Math.cos(ws.pitch);
+          const lookDirY = Math.sin(ws.pitch);
+          const lookDirZ = -Math.cos(ws.yaw) * Math.cos(ws.pitch);
+          camera.lookAt(
+            camera.position.x + lookDirX * 8,
+            camera.position.y + lookDirY * 8,
+            camera.position.z + lookDirZ * 8
+          );
+          controls.target.set(
+            camera.position.x + lookDirX * 10,
+            camera.position.y + lookDirY * 10,
+            camera.position.z + lookDirZ * 10
+          );
+        } else {
+          if (!draggingGizmoRef.current) controls.enabled = true;
+          if (refs.cameraGoal && !draggingGizmoRef.current) {
+            const factor = 1 - Math.exp(-5.5 * delta);
+            camera.position.lerp(_vec3A.copy(refs.cameraGoal.pos), factor);
+            controls.target.lerp(_vec3B.copy(refs.cameraGoal.target), factor);
+            if (
+              camera.position.distanceTo(refs.cameraGoal.pos) < 0.15 &&
+              controls.target.distanceTo(refs.cameraGoal.target) < 0.15
+            ) {
+              refs.cameraGoal = null;
+            }
+          }
+          controls.update();
         }
-        controls.update();
+
+        if (elapsed - lastPoseReport > 0.1 && onCameraPoseChangeRef.current) {
+          lastPoseReport = elapsed;
+          const yaw =
+            cameraPresetRef.current === 'walk'
+              ? walkStateRef.current.yaw
+              : Math.atan2(-(controls.target.x - camera.position.x), -(controls.target.z - camera.position.z));
+          onCameraPoseChangeRef.current({
+            x: camera.position.x,
+            z: camera.position.z,
+            yaw,
+          });
+        }
 
         const runAnim = animRunningRef.current;
         for (const item of refs.rigs) {
@@ -460,6 +588,9 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       renderer.domElement.removeEventListener('webglcontextlost', handleLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleRestored);
       transformControls.detach();
@@ -820,16 +951,20 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const refs = sceneRefs.current;
     if (!refs) return;
     if (cameraPreset === 'top') {
+      refs.controls.enabled = true;
       refs.cameraGoal = {
         pos: new THREE.Vector3(0, 62, 0.01),
         target: new THREE.Vector3(0, 0, 0),
       };
-    } else if (cameraPreset === 'atrium') {
-      refs.cameraGoal = {
-        pos: new THREE.Vector3(0, 6.2, 22),
-        target: new THREE.Vector3(0, 2.2, -6),
-      };
+    } else if (cameraPreset === 'walk') {
+      refs.cameraGoal = null;
+      refs.controls.enabled = false;
+      const hall = HALL_SPECS[activeHall];
+      refs.camera.position.set(0, 1.68, hall.depth / 2 - 4);
+      walkStateRef.current.yaw = 0;
+      walkStateRef.current.pitch = -0.04;
     } else {
+      refs.controls.enabled = true;
       refs.cameraGoal = {
         pos: new THREE.Vector3(0, 25, 38),
         target: new THREE.Vector3(0, 1.2, -2),
@@ -837,9 +972,36 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     }
   }, [cameraPreset, activeHall]);
 
+  // Minimap click-to-teleport handler
+  useEffect(() => {
+    const refs = sceneRefs.current;
+    if (!refs || !teleportTarget) return;
+    if (cameraPresetRef.current === 'walk') {
+      refs.camera.position.set(teleportTarget.x, 1.68, teleportTarget.z);
+      if (typeof teleportTarget.yaw === 'number') {
+        walkStateRef.current.yaw = teleportTarget.yaw;
+      }
+      walkStateRef.current.pitch = -0.04;
+    } else if (cameraPresetRef.current === 'top') {
+      refs.cameraGoal = {
+        pos: new THREE.Vector3(teleportTarget.x, 54, teleportTarget.z + 0.01),
+        target: new THREE.Vector3(teleportTarget.x, 0, teleportTarget.z),
+      };
+    } else {
+      const yaw = teleportTarget.yaw ?? 0;
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      refs.cameraGoal = {
+        pos: new THREE.Vector3(teleportTarget.x - fx * 6, 7.5, teleportTarget.z - fz * 6),
+        target: new THREE.Vector3(teleportTarget.x + fx * 6, 1.6, teleportTarget.z + fz * 6),
+      };
+    }
+  }, [teleportTarget]);
+
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs || !selectedBoothId || draggingGizmoRef.current || mode === 'editor') return;
+    if (cameraPresetRef.current === 'walk') return;
     const b = booths.find((x) => x.id === selectedBoothId && x.hallId === activeHall);
     if (!b || cameraPreset === 'top') return;
     const dist = Math.max(b.width * 1.15, 11);
@@ -870,9 +1032,11 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       <div className="pointer-events-none absolute top-4 left-4 z-10 flex items-center gap-2 text-xs text-slate-600 font-mono bg-white/90 px-3 py-1.5 border border-slate-200 rounded-md">
         <span>{HALL_SPECS[activeHall].name}</span>
         <span className="text-slate-300">|</span>
-        <span>RH · Y-up · +Z fwd · 1u = 1m</span>
-        <span className="text-slate-300">|</span>
-        <span>Adapter: Three.js</span>
+        <span>
+          {cameraPreset === 'walk'
+            ? t('WASD / 方向键移动 · 拖拽转头 · Q/E 旋转', 'WASD / Arrows move · Drag look · Q/E turn')
+            : 'RH · Y-up · +Z fwd · 1u = 1m'}
+        </span>
       </div>
 
       {showControlsDock && (
@@ -917,13 +1081,13 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                     {t('总览', 'Overview')}
                   </button>
                   <button
-                    onClick={() => setCameraPreset('atrium')}
+                    onClick={() => setCameraPreset('walk')}
                     className={`flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      cameraPreset === 'atrium' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      cameraPreset === 'walk' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    {t('漫游', 'Walkthrough')}
+                    {t('第一人称漫游', 'WASD Walk')}
                   </button>
                   <button
                     onClick={() => setCameraPreset('top')}

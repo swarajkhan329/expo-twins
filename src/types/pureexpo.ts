@@ -31,6 +31,13 @@ export interface ProductItem {
   stockStatus: string;
 }
 
+export interface AgentRule {
+  id: string;
+  trigger: string;
+  response: string;
+  enabled: boolean;
+}
+
 export interface AgentConfig {
   name: string;
   role: string;
@@ -40,6 +47,7 @@ export interface AgentConfig {
   voiceEnabled: boolean;
   endpointUrl: string;
   handoffThreshold: string;
+  customRules?: AgentRule[];
 }
 
 export interface BoothData {
@@ -96,6 +104,18 @@ export interface LeadRecord {
   source: 'AI Agent' | 'Live Video' | 'Booking Form';
   status: 'New' | 'Qualified' | 'Scheduled';
   createdAt: string;
+}
+
+export interface MeetingRecord {
+  id: string;
+  boothId: string;
+  boothCode: string;
+  companyName: string;
+  repName: string;
+  scheduledAt: string;
+  topic: string;
+  notes: string;
+  status: 'Scheduled' | 'Completed' | 'Cancelled';
 }
 
 export interface ValidationIssue {

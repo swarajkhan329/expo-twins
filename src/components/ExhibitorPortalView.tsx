@@ -11,15 +11,20 @@ import {
   Pencil,
   Trash2,
   Plus,
+  BarChart3,
+  Video,
 } from 'lucide-react';
-import { AgentOpenness, BoothData, LeadRecord, ProductItem } from '../types/pureexpo';
+import { AgentOpenness, AgentRule, BoothData, LeadRecord, ProductItem } from '../types/pureexpo';
 import { AgentTurnContext, runAgentTurn } from '../utils/quotingAgent';
 import { useLang } from '../i18n/LanguageContext';
+import { ExhibitorAnalyticsTab } from './ExhibitorAnalyticsTab';
+import { LiveVideoRoomModal } from './LiveVideoRoomModal';
 
 interface ExhibitorPortalViewProps {
   booths: BoothData[];
   leads: LeadRecord[];
   onUpdateBooth: (id: string, patch: Partial<BoothData>) => void;
+  onSubmitLead: (lead: Omit<LeadRecord, 'id' | 'createdAt' | 'status'>) => void;
 }
 
 const ACCENT_SWATCHES = ['#1D4ED8', '#0F766E', '#334155', '#B45309', '#1E40AF', '#7C2D12'];
@@ -38,18 +43,24 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
   booths,
   leads,
   onUpdateBooth,
+  onSubmitLead,
 }) => {
   const { lang, t } = useLang();
-  const [activeTab, setActiveTab] = useState<'decoration' | 'catalog' | 'agent' | 'leads'>('catalog');
+  const [activeTab, setActiveTab] = useState<'analytics' | 'decoration' | 'catalog' | 'agent' | 'leads'>('analytics');
   const [boothId, setBoothId] = useState<string>(booths[0]?.id ?? '');
 
   // Product Catalog CRUD state
   const [editingProdId, setEditingProdId] = useState<string | null>(null);
   const [formProd, setFormProd] = useState<Omit<ProductItem, 'id'>>(EMPTY_PRODUCT);
 
+  // Custom Prompt Rules state
+  const [newRuleTrigger, setNewRuleTrigger] = useState('');
+  const [newRuleResponse, setNewRuleResponse] = useState('');
+  const [videoRoomOpen, setVideoRoomOpen] = useState(false);
+
   // Multi-turn Agent test state
   const [testPrompt, setTestPrompt] = useState('');
-  const [testHistory, setTestHistory] = useState<Array<{ role: 'visitor' | 'agent'; text: string }>>([]);
+  const [testHistory, setTestHistory] = useState<Array<{ role: 'visitor' | 'agent'; text: string; rule?: string }>>([]);
   const [testCtx, setTestCtx] = useState<AgentTurnContext>({
     selectedSku: null,
     quantity: null,
@@ -58,6 +69,42 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
 
   const booth = booths.find((b) => b.id === boothId) ?? booths[0];
   if (!booth) return null;
+
+  const customRules = booth.agent.customRules ?? [];
+
+  const handleAddRule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRuleTrigger.trim() || !newRuleResponse.trim()) return;
+    const nextRule: AgentRule = {
+      id: `rule-${Date.now()}`,
+      trigger: newRuleTrigger.trim(),
+      response: newRuleResponse.trim(),
+      enabled: true,
+    };
+    onUpdateBooth(booth.id, {
+      agent: { ...booth.agent, customRules: [...customRules, nextRule] },
+    });
+    setNewRuleTrigger('');
+    setNewRuleResponse('');
+  };
+
+  const handleToggleRule = (ruleId: string) => {
+    onUpdateBooth(booth.id, {
+      agent: {
+        ...booth.agent,
+        customRules: customRules.map((r) => (r.id === ruleId ? { ...r, enabled: !r.enabled } : r)),
+      },
+    });
+  };
+
+  const handleDeleteRule = (ruleId: string) => {
+    onUpdateBooth(booth.id, {
+      agent: {
+        ...booth.agent,
+        customRules: customRules.filter((r) => r.id !== ruleId),
+      },
+    });
+  };
 
   const maxOffsetX = Math.max(0.5, booth.width / 2 - 1.2);
   const maxOffsetZ = Math.max(0.5, booth.depth / 2 - 1.2);
@@ -119,7 +166,7 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
     setTestHistory((prev) => [
       ...prev,
       { role: 'visitor', text: testPrompt.trim() },
-      { role: 'agent', text: res.reply.replace(/\*\*/g, '') },
+      { role: 'agent', text: res.reply.replace(/\*\*/g, ''), rule: res.matchedRuleTrigger },
     ]);
     setTestPrompt('');
   };
@@ -157,8 +204,17 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
 
       <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/60 rounded-lg w-fit mt-5">
         <button
+          onClick={() => setActiveTab('analytics')}
+          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'analytics' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          {t('数据看板', 'Analytics')}
+        </button>
+        <button
           onClick={() => setActiveTab('catalog')}
-          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'catalog' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -168,7 +224,7 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
         </button>
         <button
           onClick={() => setActiveTab('decoration')}
-          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'decoration' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -177,7 +233,7 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
         </button>
         <button
           onClick={() => setActiveTab('agent')}
-          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'agent' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -186,7 +242,7 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
         </button>
         <button
           onClick={() => setActiveTab('leads')}
-          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'leads' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -197,6 +253,11 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
       </div>
 
       <div className="mt-6">
+        {/* Analytics Dashboard */}
+        {activeTab === 'analytics' && (
+          <ExhibitorAnalyticsTab booth={booth} booths={booths} leads={leads} />
+        )}
+
         {/* Product Catalog CRUD */}
         {activeTab === 'catalog' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -534,17 +595,86 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">{t('主动问候语', 'Greeting')}</label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={booth.agent.greeting}
                   onChange={(e) => onUpdateBooth(booth.id, { agent: { ...booth.agent, greeting: e.target.value } })}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
                 />
               </div>
+
+              {/* Deterministic Custom Prompt Rules */}
+              <div className="pt-4 border-t border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      {t('自定义确定性规则（关键词优先匹配）', 'Custom Prompt Rules (Priority Match)')}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {t('多个关键词用逗号分隔，命中时优先于默认目录与报价逻辑回复。', 'Separate trigger keywords with commas. Enabled rules override default responses.')}
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs text-slate-500 tabular-nums">{customRules.length}</span>
+                </div>
+
+                {customRules.length > 0 && (
+                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
+                    {customRules.map((rule) => (
+                      <div key={rule.id} className="p-3 flex items-start justify-between gap-3 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={rule.enabled}
+                              onChange={() => handleToggleRule(rule.id)}
+                              className="accent-[#1D4ED8] cursor-pointer"
+                            />
+                            <span className={`font-mono font-semibold ${rule.enabled ? 'text-[#1D4ED8]' : 'text-slate-400 line-through'}`}>
+                              {rule.trigger}
+                            </span>
+                          </div>
+                          <p className={`mt-1 leading-relaxed ${rule.enabled ? 'text-slate-700' : 'text-slate-400'}`}>
+                            {rule.response}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => handleDeleteRule(rule.id)}
+                          aria-label={t('删除规则', 'Delete rule')}
+                          className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <form onSubmit={handleAddRule} className="space-y-2 text-xs bg-slate-50 p-3 rounded-md border border-slate-200">
+                  <input
+                    value={newRuleTrigger}
+                    onChange={(e) => setNewRuleTrigger(e.target.value)}
+                    placeholder={t('触发关键词（如：质保, warranty, MOQ）', 'Trigger keywords (e.g. warranty, MOQ, CE)')}
+                    className="w-full px-2.5 py-1.5 font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                  <textarea
+                    rows={2}
+                    value={newRuleResponse}
+                    onChange={(e) => setNewRuleResponse(e.target.value)}
+                    placeholder={t('标准回复内容（同步至 3D 展厅 AI 客服）', 'Deterministic response text (synced to 3D showroom)')}
+                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md cursor-pointer"
+                  >
+                    + {t('添加规则', 'Add Rule')}
+                  </button>
+                </form>
+              </div>
             </div>
 
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-6 space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-display font-semibold text-base text-slate-900">{t('多轮报价测试台', 'Multi-Turn Quote Bench')}</h2>
+                <h2 className="font-display font-semibold text-base text-slate-900">{t('规则与多轮报价测试台', 'Rules & Multi-Turn Quote Bench')}</h2>
                 <button
                   onClick={() => {
                     setTestHistory([]);
@@ -555,10 +685,10 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
                   {t('清空', 'Clear')}
                 </button>
               </div>
-              <div className="h-60 overflow-y-auto space-y-2 p-3 bg-slate-50 border border-slate-200 rounded-md text-xs">
+              <div className="h-72 overflow-y-auto space-y-2 p-3 bg-slate-50 border border-slate-200 rounded-md text-xs">
                 {testHistory.length === 0 ? (
                   <p className="text-slate-500">
-                    {t('试试输入“报价” → 再输入“5 台”，测试多轮阶梯报价。', 'Try "Quote" then "5 units" to test multi-turn volume pricing.')}
+                    {t('试试输入上方自定义关键词，或“报价” → “5 台”测试多轮报价。', 'Try your custom rule keywords, or "Quote" then "5 units".')}
                   </p>
                 ) : (
                   testHistory.map((m, i) => (
@@ -569,6 +699,11 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
                       }`}
                     >
                       {m.text}
+                      {m.rule && (
+                        <div className="mt-1 pt-1 border-t border-slate-100 text-[10px] font-mono text-slate-500">
+                          {t('命中规则：', 'Matched rule: ')}{m.rule}
+                        </div>
+                      )}
                     </div>
                   ))
                 )}
@@ -577,7 +712,7 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
                 <input
                   value={testPrompt}
                   onChange={(e) => setTestPrompt(e.target.value)}
-                  placeholder={t('输入询价或数量...', 'Type inquiry or quantity...')}
+                  placeholder={t('输入关键词、询价或数量...', 'Type keyword, inquiry or quantity...')}
                   className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-md"
                 />
                 <button type="submit" className="px-3 py-2 bg-[#1D4ED8] text-white rounded-md cursor-pointer">
@@ -591,9 +726,20 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
         {/* Leads */}
         {activeTab === 'leads' && (
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="font-display font-semibold text-sm text-slate-900">{t('商务采购线索记录', 'Business Leads')}</h2>
-              <span className="text-xs font-mono text-slate-500 tabular-nums">{leads.length}</span>
+            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-semibold text-sm text-slate-900">{t('商务采购线索记录', 'Business Leads')}</h2>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-mono text-slate-500 tabular-nums">{leads.length}</span>
+                <button
+                  onClick={() => setVideoRoomOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  {t('发起 LiveKit 视频会谈', 'Open Video Room')}
+                </button>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -625,6 +771,14 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
           </div>
         )}
       </div>
+
+      {videoRoomOpen && (
+        <LiveVideoRoomModal
+          booth={booth}
+          onClose={() => setVideoRoomOpen(false)}
+          onSaveLead={onSubmitLead}
+        />
+      )}
     </div>
   );
 };

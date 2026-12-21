@@ -7,6 +7,7 @@ import {
   HallId,
   LeadRecord,
   MarketplaceItem,
+  MeetingRecord,
   PackageSubmission,
 } from './types/pureexpo';
 import {
@@ -32,6 +33,9 @@ interface PersistedState {
   leads: LeadRecord[];
   submissions: PackageSubmission[];
   audits: AuditEntry[];
+  favoriteBoothIds?: string[];
+  favoriteProductKeys?: string[];
+  meetings?: MeetingRecord[];
 }
 
 function loadPersisted(): PersistedState | null {
@@ -64,14 +68,42 @@ function AppShell() {
     saved?.submissions ?? INITIAL_SUBMISSIONS
   );
   const [audits, setAudits] = useState<AuditEntry[]>(saved?.audits ?? INITIAL_AUDITS);
+  const [favoriteBoothIds, setFavoriteBoothIds] = useState<string[]>(saved?.favoriteBoothIds ?? ['booth-a101']);
+  const [favoriteProductKeys, setFavoriteProductKeys] = useState<string[]>(saved?.favoriteProductKeys ?? []);
+  const [meetings, setMeetings] = useState<MeetingRecord[]>(
+    saved?.meetings ?? [
+      {
+        id: 'mtg-seed-1',
+        boothId: 'booth-a101',
+        boothCode: 'A-101',
+        companyName: 'Nexus Robotics',
+        repName: '陈伟 · 华东区技术顾问',
+        scheduledAt: '2026-12-22 10:30',
+        topic: 'NX-R50 焊接工作站节拍与交付周期确认',
+        notes: '',
+        status: 'Scheduled',
+      },
+    ]
+  );
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ booths, leads, submissions, audits }));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          booths,
+          leads,
+          submissions,
+          audits,
+          favoriteBoothIds,
+          favoriteProductKeys,
+          meetings,
+        })
+      );
     } catch {
       // ignore quota errors
     }
-  }, [booths, leads, submissions, audits]);
+  }, [booths, leads, submissions, audits, favoriteBoothIds, favoriteProductKeys, meetings]);
 
   const pushHistorySnapshot = useCallback(() => {
     setHistoryPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), booths]);
@@ -231,6 +263,44 @@ function AppShell() {
     ]);
   };
 
+  const handleToggleFavoriteBooth = (boothId: string) => {
+    setFavoriteBoothIds((prev) =>
+      prev.includes(boothId) ? prev.filter((id) => id !== boothId) : [...prev, boothId]
+    );
+  };
+
+  const handleToggleFavoriteProduct = (boothId: string, productId: string) => {
+    const key = `${boothId}::${productId}`;
+    setFavoriteProductKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const handleAddMeeting = (meeting: Omit<MeetingRecord, 'id' | 'status'>) => {
+    setMeetings((prev) => [
+      {
+        ...meeting,
+        id: `mtg-${Date.now()}`,
+        status: 'Scheduled',
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleUpdateMeetingNotes = (meetingId: string, notes: string, markCompleted: boolean) => {
+    setMeetings((prev) =>
+      prev.map((m) =>
+        m.id === meetingId
+          ? { ...m, notes, status: markCompleted ? 'Completed' : m.status }
+          : m
+      )
+    );
+  };
+
+  const handleRemoveMeeting = (meetingId: string) => {
+    setMeetings((prev) => prev.filter((m) => m.id !== meetingId));
+  };
+
   const handleAdvanceSubmission = (id: string, nextState: CertState, note: string) => {
     const target = submissions.find((s) => s.id === id);
     if (!target) return;
@@ -379,6 +449,14 @@ function AppShell() {
             onSelectBooth={setSelectedBoothId}
             onToggleAnimation={handleToggleAnimation}
             onSubmitLead={handleSubmitLead}
+            favoriteBoothIds={favoriteBoothIds}
+            favoriteProductKeys={favoriteProductKeys}
+            onToggleFavoriteBooth={handleToggleFavoriteBooth}
+            onToggleFavoriteProduct={handleToggleFavoriteProduct}
+            meetings={meetings}
+            onAddMeeting={handleAddMeeting}
+            onUpdateMeetingNotes={handleUpdateMeetingNotes}
+            onRemoveMeeting={handleRemoveMeeting}
           />
         )}
 
@@ -404,6 +482,7 @@ function AppShell() {
             booths={booths}
             leads={leads}
             onUpdateBooth={handleUpdateBooth}
+            onSubmitLead={handleSubmitLead}
           />
         )}
 

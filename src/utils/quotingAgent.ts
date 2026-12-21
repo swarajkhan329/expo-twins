@@ -23,6 +23,7 @@ export interface AgentTurnResult {
   reply: string;
   nextContext: AgentTurnContext;
   quote?: QuoteDraft;
+  matchedRuleTrigger?: string;
 }
 
 export function parsePriceRange(priceStr: string): { min: number; max: number } | null {
@@ -85,6 +86,24 @@ export function runAgentTurn(
   lang: 'zh' | 'en' = 'zh'
 ): AgentTurnResult {
   const q = userMessage.trim().toLowerCase();
+
+  // Step 0: Exhibitor-defined deterministic custom prompt rules (highest priority)
+  const rules = booth.agent.customRules ?? [];
+  for (const rule of rules) {
+    if (!rule.enabled) continue;
+    const keywords = rule.trigger
+      .split(/[,，|/]/)
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
+    if (keywords.length > 0 && keywords.some((kw) => q.includes(kw))) {
+      return {
+        reply: rule.response,
+        nextContext: prevCtx,
+        matchedRuleTrigger: rule.trigger,
+      };
+    }
+  }
+
   const mentioned = findMentionedProduct(booth, userMessage);
   const activeProduct =
     mentioned ??
