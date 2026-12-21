@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FileText, Code2, Download, Search } from 'lucide-react';
+import { useLang } from '../i18n/LanguageContext';
 
 import readmeMd from '../../docs/README.md?raw';
 import archMd from '../../docs/01-system-architecture.md?raw';
@@ -18,7 +19,8 @@ import exampleInteractions from '../../docs/examples/industrial-robot-booth/inte
 
 interface DocEntry {
   id: string;
-  title: string;
+  titleZh: string;
+  titleEn: string;
   path: string;
   group: 'Design Docs' | 'JSON Schemas' | 'Reference Examples';
   kind: 'md' | 'json';
@@ -26,19 +28,19 @@ interface DocEntry {
 }
 
 const DOCS: DocEntry[] = [
-  { id: 'readme', title: '00. 文档总索引与原则', path: 'docs/README.md', group: 'Design Docs', kind: 'md', content: readmeMd },
-  { id: 'arch', title: '01. 总体系统架构设计', path: 'docs/01-system-architecture.md', group: 'Design Docs', kind: 'md', content: archMd },
-  { id: 'spatial', title: '02. 空间标准与 Scene Schema', path: 'docs/02-spatial-and-scene-spec.md', group: 'Design Docs', kind: 'md', content: spatialMd },
-  { id: 'prp', title: '03. PRP 开放生态与认证规范', path: 'docs/03-prp-open-ecosystem-spec.md', group: 'Design Docs', kind: 'md', content: prpMd },
-  { id: 'api', title: '04. Capability / Agent / API', path: 'docs/04-capability-agent-and-api-spec.md', group: 'Design Docs', kind: 'md', content: apiMd },
-  { id: 'db', title: '05. 数据库与安全治理方案', path: 'docs/05-database-and-security-design.md', group: 'Design Docs', kind: 'md', content: dbMd },
-  { id: 'ux', title: '06. 交互原型设计与验收标准', path: 'docs/06-prototype-design-and-ux.md', group: 'Design Docs', kind: 'md', content: uxMd },
-  { id: 's-manifest', title: 'prp-manifest.schema.json', path: 'docs/schemas/prp-manifest.schema.json', group: 'JSON Schemas', kind: 'json', content: manifestSchema },
-  { id: 's-scene', title: 'scene.schema.json', path: 'docs/schemas/scene.schema.json', group: 'JSON Schemas', kind: 'json', content: sceneSchema },
-  { id: 's-cap', title: 'capability.schema.json', path: 'docs/schemas/capability.schema.json', group: 'JSON Schemas', kind: 'json', content: capSchema },
-  { id: 'e-manifest', title: 'robot-booth/manifest.json', path: 'docs/examples/industrial-robot-booth/manifest.json', group: 'Reference Examples', kind: 'json', content: exampleManifest },
-  { id: 'e-scene', title: 'robot-booth/scene.json', path: 'docs/examples/industrial-robot-booth/scene.json', group: 'Reference Examples', kind: 'json', content: exampleScene },
-  { id: 'e-interact', title: 'robot-booth/interactions.json', path: 'docs/examples/industrial-robot-booth/interactions.json', group: 'Reference Examples', kind: 'json', content: exampleInteractions },
+  { id: 'readme', titleZh: '00. 文档总索引与原则', titleEn: '00. Index & Principles', path: 'docs/README.md', group: 'Design Docs', kind: 'md', content: readmeMd },
+  { id: 'arch', titleZh: '01. 总体系统架构设计', titleEn: '01. System Architecture', path: 'docs/01-system-architecture.md', group: 'Design Docs', kind: 'md', content: archMd },
+  { id: 'spatial', titleZh: '02. 空间标准与 Scene Schema', titleEn: '02. Spatial & Scene Schema', path: 'docs/02-spatial-and-scene-spec.md', group: 'Design Docs', kind: 'md', content: spatialMd },
+  { id: 'prp', titleZh: '03. PRP 开放生态与认证规范', titleEn: '03. PRP Open Ecosystem Spec', path: 'docs/03-prp-open-ecosystem-spec.md', group: 'Design Docs', kind: 'md', content: prpMd },
+  { id: 'api', titleZh: '04. Capability / Agent / API', titleEn: '04. Capability / Agent / API', path: 'docs/04-capability-agent-and-api-spec.md', group: 'Design Docs', kind: 'md', content: apiMd },
+  { id: 'db', titleZh: '05. 数据库与安全治理方案', titleEn: '05. Database & Security', path: 'docs/05-database-and-security-design.md', group: 'Design Docs', kind: 'md', content: dbMd },
+  { id: 'ux', titleZh: '06. 交互原型设计与验收标准', titleEn: '06. Prototype UX & Acceptance', path: 'docs/06-prototype-design-and-ux.md', group: 'Design Docs', kind: 'md', content: uxMd },
+  { id: 's-manifest', titleZh: 'prp-manifest.schema.json', titleEn: 'prp-manifest.schema.json', path: 'docs/schemas/prp-manifest.schema.json', group: 'JSON Schemas', kind: 'json', content: manifestSchema },
+  { id: 's-scene', titleZh: 'scene.schema.json', titleEn: 'scene.schema.json', path: 'docs/schemas/scene.schema.json', group: 'JSON Schemas', kind: 'json', content: sceneSchema },
+  { id: 's-cap', titleZh: 'capability.schema.json', titleEn: 'capability.schema.json', path: 'docs/schemas/capability.schema.json', group: 'JSON Schemas', kind: 'json', content: capSchema },
+  { id: 'e-manifest', titleZh: 'robot-booth/manifest.json', titleEn: 'robot-booth/manifest.json', path: 'docs/examples/industrial-robot-booth/manifest.json', group: 'Reference Examples', kind: 'json', content: exampleManifest },
+  { id: 'e-scene', titleZh: 'robot-booth/scene.json', titleEn: 'robot-booth/scene.json', path: 'docs/examples/industrial-robot-booth/scene.json', group: 'Reference Examples', kind: 'json', content: exampleScene },
+  { id: 'e-interact', titleZh: 'robot-booth/interactions.json', titleEn: 'robot-booth/interactions.json', path: 'docs/examples/industrial-robot-booth/interactions.json', group: 'Reference Examples', kind: 'json', content: exampleInteractions },
 ];
 
 function renderInline(text: string): React.ReactNode {
@@ -229,6 +231,7 @@ function SimpleMarkdown({ source }: { source: string }) {
 }
 
 export const DocsViewer: React.FC = () => {
+  const { t } = useLang();
   const [activeId, setActiveId] = useState<string>('readme');
   const [query, setQuery] = useState('');
 
@@ -237,7 +240,8 @@ export const DocsViewer: React.FC = () => {
     if (!q) return DOCS;
     return DOCS.filter(
       (d) =>
-        d.title.toLowerCase().includes(q) ||
+        d.titleZh.toLowerCase().includes(q) ||
+        d.titleEn.toLowerCase().includes(q) ||
         d.path.toLowerCase().includes(q) ||
         d.content.toLowerCase().includes(q)
     );
@@ -259,6 +263,12 @@ export const DocsViewer: React.FC = () => {
 
   const groups: Array<DocEntry['group']> = ['Design Docs', 'JSON Schemas', 'Reference Examples'];
 
+  const groupLabels: Record<DocEntry['group'], string> = {
+    'Design Docs': t('设计文档', 'Design Docs'),
+    'JSON Schemas': t('JSON Schema 规范', 'JSON Schemas'),
+    'Reference Examples': t('参考示例', 'Reference Examples'),
+  };
+
   return (
     <div className="flex h-[calc(100vh-61px)] overflow-hidden bg-white">
       {/* Left Navigation */}
@@ -269,7 +279,7 @@ export const DocsViewer: React.FC = () => {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索文档或 Schema..."
+              placeholder={t('搜索文档或 Schema...', 'Search docs or schemas...')}
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
             />
           </div>
@@ -281,7 +291,7 @@ export const DocsViewer: React.FC = () => {
             return (
               <div key={group}>
                 <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-slate-500">
-                  {group}
+                  {groupLabels[group]}
                 </div>
                 <div className="space-y-0.5">
                   {list.map((doc) => {
@@ -301,7 +311,7 @@ export const DocsViewer: React.FC = () => {
                         ) : (
                           <FileText className="w-3.5 h-3.5 shrink-0 opacity-70" />
                         )}
-                        <span className="truncate">{doc.title}</span>
+                        <span className="truncate">{t(doc.titleZh, doc.titleEn)}</span>
                       </button>
                     );
                   })}
@@ -323,7 +333,7 @@ export const DocsViewer: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            下载原文件
+            {t('下载原文件', 'Download File')}
           </button>
         </div>
 

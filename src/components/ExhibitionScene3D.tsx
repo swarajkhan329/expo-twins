@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Eye, EyeOff, Grid, Layers, Move3d, Compass, ChevronDown, ChevronUp, Play, Pause } from 'lucide-react';
 import { BoothData, HALL_SPECS, HallId } from '../types/pureexpo';
@@ -13,6 +15,26 @@ import {
   createScreenTexture,
 } from '../three/proceduralTextures';
 import { validateHallSpatialRules } from '../utils/validators';
+import { useLang } from '../i18n/LanguageContext';
+
+export interface CustomGlbPreview {
+  boothId: string;
+  url: string;
+  fileName: string;
+  scale: number;
+}
+
+export interface GlbBoundsMeasurement {
+  fileName: string;
+  width: number;
+  depth: number;
+  height: number;
+  triangles: number;
+  fitsBooth: boolean;
+  error?: string;
+}
+
+export type GizmoMode = 'select' | 'translate' | 'rotate';
 
 interface ExhibitionScene3DProps {
   booths: BoothData[];
@@ -23,6 +45,12 @@ interface ExhibitionScene3DProps {
   mode: 'visitor' | 'editor';
   showControlsDock?: boolean;
   cameraModeOverride?: 'perspective' | 'top';
+  gizmoMode?: GizmoMode;
+  snapEnabled?: boolean;
+  onDragStart?: () => void;
+  onDragTransform?: (boothId: string, patch: { posX?: number; posZ?: number; rotY?: number }) => void;
+  customGlb?: CustomGlbPreview | null;
+  onGlbMeasured?: (m: GlbBoundsMeasurement | null) => void;
 }
 
 const isSoftwareWebGL = () => {
@@ -51,7 +79,14 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   mode,
   showControlsDock = true,
   cameraModeOverride,
+  gizmoMode = 'select',
+  snapEnabled = true,
+  onDragStart,
+  onDragTransform,
+  customGlb = null,
+  onGlbMeasured,
 }) => {
+  const { t } = useLang();
   const mountRef = useRef<HTMLDivElement>(null);
   const [showBounds, setShowBounds] = useState(mode === 'editor');
   const [showAnchors, setShowAnchors] = useState(mode === 'editor');
@@ -63,20 +98,34 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
   );
   const [webglLost, setWebglLost] = useState(false);
 
-  // Refs synced for scene loop without tearing down WebGL context
   const onSelectBoothRef = useRef(onSelectBooth);
   onSelectBoothRef.current = onSelectBooth;
 
+  const onDragStartRef = useRef(onDragStart);
+  onDragStartRef.current = onDragStart;
+
+  const onDragTransformRef = useRef(onDragTransform);
+  onDragTransformRef.current = onDragTransform;
+
+  const onGlbMeasuredRef = useRef(onGlbMeasured);
+  onGlbMeasuredRef.current = onGlbMeasured;
+
   const animRunningRef = useRef(animRunning);
   animRunningRef.current = animRunning;
+
+  const draggingGizmoRef = useRef(false);
+  const loadedGlbCacheRef = useRef<{ url: string; root: THREE.Group; triangles: number } | null>(null);
+  const [glbCacheTick, setGlbCacheTick] = useState(0);
 
   const sceneRefs = useRef<{
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     renderer: THREE.WebGLRenderer;
     controls: OrbitControls;
+    transformControls: TransformControls;
     dynamicGroup: THREE.Group;
     hallEnvGroup: THREE.Group;
+    boothGroups: Map<string, THREE.Group>;
     pickables: THREE.Object3D[];
     rigs: Array<{ rig: AnimatedRig; boothAnimActive: boolean }>;
     cameraGoal: { pos: THREE.Vector3; target: THREE.Vector3 } | null;
@@ -89,6 +138,61 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     if (cameraModeOverride === 'top') setCameraPreset('top');
     else if (cameraModeOverride === 'perspective') setCameraPreset('overview');
   }, [cameraModeOverride]);
+
+  // Load local GLB/glTF file whenever customGlb.url changes
+  useEffect(() => {
+    if (!customGlb?.url) {
+      loadedGlbCacheRef.current = null;
+      onGlbMeasuredRef.current?.(null);
+      setGlbCacheTick((n) => n + 1);
+      return;
+    }
+
+    let cancelled = false;
+    const loader = new GLTFLoader();
+    loader.load(
+      customGlb.url,
+      (gltf) => {
+        if (cancelled) return;
+        const root = gltf.scene;
+        let triangles = 0;
+        root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            m.castShadow = true;
+            m.receiveShadow = true;
+            const geo = m.geometry;
+            if (geo) {
+              triangles += geo.index
+                ? geo.index.count / 3
+                : (geo.attributes.position?.count ?? 0) / 3;
+            }
+          }
+        });
+        loadedGlbCacheRef.current = { url: customGlb.url, root, triangles: Math.round(triangles) };
+        setGlbCacheTick((n) => n + 1);
+      },
+      undefined,
+      (err) => {
+        if (cancelled) return;
+        loadedGlbCacheRef.current = null;
+        onGlbMeasuredRef.current?.({
+          fileName: customGlb.fileName,
+          width: 0,
+          depth: 0,
+          height: 0,
+          triangles: 0,
+          fitsBooth: false,
+          error: (err as Error)?.message || 'Failed to parse GLB/glTF file',
+        });
+        setGlbCacheTick((n) => n + 1);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customGlb?.url, customGlb?.fileName]);
 
   // Mount Three.js once
   useEffect(() => {
@@ -125,7 +229,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     scene.background = new THREE.Color(0xeef2f6);
     scene.fog = new THREE.Fog(0xeef2f6, 52, 130);
 
-    // Mandatory studio environment reflection
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
@@ -142,7 +245,43 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     controls.target.set(0, 1.5, -2);
     controls.update();
 
-    // Warm/cool studio lighting rig (<=3 shadow casters)
+    // Real TransformControls drag gizmo for World Editor
+    const transformControls = new TransformControls(camera, renderer.domElement);
+    transformControls.setSize(0.85);
+    transformControls.showY = false; // booths stay locked on ground plane Y=0
+    const gizmoHelper = transformControls.getHelper();
+    scene.add(gizmoHelper);
+
+    transformControls.addEventListener('dragging-changed', (event) => {
+      const dragging = Boolean(event.value);
+      draggingGizmoRef.current = dragging;
+      controls.enabled = !dragging;
+      if (dragging) {
+        onDragStartRef.current?.();
+      }
+    });
+
+    transformControls.addEventListener('objectChange', () => {
+      if (!draggingGizmoRef.current) return;
+      const obj = transformControls.object;
+      if (!obj || !obj.userData?.boothId) return;
+      const boothId = String(obj.userData.boothId);
+      // Enforce grounded Y=0 and upright rotation
+      obj.position.y = 0;
+      const posX = Math.max(-28, Math.min(28, Number(obj.position.x.toFixed(1))));
+      const posZ = Math.max(-20, Math.min(20, Number(obj.position.z.toFixed(1))));
+      obj.position.x = posX;
+      obj.position.z = posZ;
+
+      if (transformControls.mode === 'translate') {
+        onDragTransformRef.current?.(boothId, { posX, posZ });
+      } else if (transformControls.mode === 'rotate') {
+        const rawDeg = (obj.rotation.y * 180) / Math.PI;
+        const normalizedDeg = ((Math.round(rawDeg) % 360) + 360) % 360;
+        onDragTransformRef.current?.(boothId, { rotY: normalizedDeg });
+      }
+    });
+
     const hemi = new THREE.HemisphereLight(0xf8fafc, 0xcbd5e1, 0.95);
     scene.add(hemi);
 
@@ -182,8 +321,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       camera,
       renderer,
       controls,
+      transformControls,
       dynamicGroup,
       hallEnvGroup,
+      boothGroups: new Map(),
       pickables: [],
       rigs: [],
       cameraGoal: null,
@@ -192,12 +333,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       shadowTex,
     };
 
-    // Cancel scripted camera glide when user grabs canvas
     controls.addEventListener('start', () => {
       if (sceneRefs.current) sceneRefs.current.cameraGoal = null;
     });
 
-    // Raycasting click selection
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downX = 0;
@@ -209,6 +348,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (draggingGizmoRef.current) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
       const refs = sceneRefs.current;
       if (!refs) return;
@@ -229,6 +369,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (draggingGizmoRef.current) return;
       const refs = sceneRefs.current;
       if (!refs) return;
       const rect = renderer.domElement.getBoundingClientRect();
@@ -243,7 +384,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
 
-    // ResizeObserver keeps viewport locked inside its container
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.max(200, Math.floor(entry.contentRect.width));
@@ -255,7 +395,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     });
     ro.observe(container);
 
-    // Software WebGL safe loop pacing
     let frameId = 0;
     let disposed = false;
     const clock = new THREE.Clock();
@@ -284,7 +423,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       const elapsed = clock.elapsedTime;
 
       if (refs) {
-        if (refs.cameraGoal) {
+        if (refs.cameraGoal && !draggingGizmoRef.current) {
           const factor = 1 - Math.exp(-5.5 * delta);
           camera.position.lerp(_vec3A.copy(refs.cameraGoal.pos), factor);
           controls.target.lerp(_vec3B.copy(refs.cameraGoal.target), factor);
@@ -323,6 +462,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('webglcontextlost', handleLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleRestored);
+      transformControls.detach();
+      transformControls.dispose();
       controls.dispose();
       shadowTex.dispose();
       renderer.dispose();
@@ -330,33 +471,28 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     };
   }, []);
 
-  // Build static architectural hall shell when activeHall changes
+  // Build static architectural hall shell
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
     const { hallEnvGroup, maxAniso } = refs;
     while (hallEnvGroup.children.length > 0) {
-      const child = hallEnvGroup.children[0];
-      hallEnvGroup.remove(child);
+      hallEnvGroup.remove(hallEnvGroup.children[0]);
     }
 
     const hall = HALL_SPECS[activeHall];
     const hw = hall.width;
     const hd = hall.depth;
 
-    // Ground slab with 1m / 3m architectural grid
     const floorTex = createHallFloorTexture(maxAniso);
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: 0.72,
-      metalness: 0.08,
-    });
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.3, hd), floorMat);
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(hw, 0.3, hd),
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.72, metalness: 0.08 })
+    );
     floor.position.y = -0.15;
     floor.receiveShadow = true;
     hallEnvGroup.add(floor);
 
-    // Subtle extended apron outside hall walls (prevents floating island look)
     const apron = new THREE.Mesh(
       new THREE.PlaneGeometry(180, 160),
       new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.92, metalness: 0.0 })
@@ -365,7 +501,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     apron.position.y = -0.32;
     hallEnvGroup.add(apron);
 
-    // Architectural back & side perimeter walls (lower cutaway on front so camera never gets blocked)
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85, metalness: 0.05 });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.78 });
 
@@ -374,7 +509,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     backWall.receiveShadow = true;
     hallEnvGroup.add(backWall);
 
-    // Hall signage panel on back wall
     const logoTex = createHallWallLogoTexture(hall.name, hall.subtitle, maxAniso);
     const logoBoard = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 6),
@@ -391,7 +525,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     sideWallR.position.x = hw / 2 + 0.25;
     hallEnvGroup.add(sideWallR);
 
-    // Structural steel columns along walls (instanced-feel clean loop)
     for (let x = -hw / 2; x <= hw / 2; x += 12) {
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.42, hall.height, 0.42), steelMat);
       col.position.set(x, hall.height / 2, -hd / 2 + 0.22);
@@ -399,7 +532,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       hallEnvGroup.add(col);
     }
 
-    // Main atrium reception counter at south entrance center
     const desk = new THREE.Mesh(
       new THREE.BoxGeometry(6.4, 1.02, 1.6),
       new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.45 })
@@ -414,7 +546,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     deskTop.position.set(0, 1.06, 17.5);
     hallEnvGroup.add(deskTop);
 
-    // Rest area benches in central atrium
     for (const bx of [-4.2, 4.2]) {
       const bench = new THREE.Mesh(
         new THREE.BoxGeometry(2.6, 0.48, 0.78),
@@ -425,7 +556,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       hallEnvGroup.add(bench);
     }
 
-    // Public aisle strips overlay
     if (showAisles) {
       const aisleMat = new THREE.MeshBasicMaterial({
         color: 0x10b981,
@@ -435,13 +565,11 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       });
-      // Main East-West aisle
       const ew = new THREE.Mesh(new THREE.PlaneGeometry(hw - 2, 4.2), aisleMat);
       ew.rotation.x = -Math.PI / 2;
       ew.position.set(0, 0.025, 1.0);
       hallEnvGroup.add(ew);
 
-      // Main North-South aisle
       const ns = new THREE.Mesh(new THREE.PlaneGeometry(4.4, hd - 2), aisleMat);
       ns.rotation.x = -Math.PI / 2;
       ns.position.set(0, 0.025, 0);
@@ -449,21 +577,26 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     }
   }, [activeHall, showAisles]);
 
-  // Rebuild dynamic booths whenever booths, activeHall, selection, or overlay flags change
+  // Rebuild dynamic booths (skip rebuilding geometry while actively dragging gizmo so drag stays silky smooth)
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
-    const { dynamicGroup, pickables, rigs, maxAniso, isSoftGl, shadowTex } = refs;
+    const { dynamicGroup, pickables, rigs, boothGroups, transformControls, maxAniso, isSoftGl, shadowTex } = refs;
 
+    if (draggingGizmoRef.current) {
+      return;
+    }
+
+    transformControls.detach();
     while (dynamicGroup.children.length > 0) {
       dynamicGroup.remove(dynamicGroup.children[0]);
     }
     pickables.length = 0;
     rigs.length = 0;
+    boothGroups.clear();
 
     const spatialReport = validateHallSpatialRules(booths, activeHall);
     const errorCodes = new Set(spatialReport.errors.map((e) => e.path));
-
     const hallBooths = booths.filter((b) => b.hallId === activeHall);
 
     for (const booth of hallBooths) {
@@ -476,18 +609,14 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       boothRoot.position.set(booth.posX, 0, booth.posZ);
       boothRoot.rotation.y = (booth.rotY * Math.PI) / 180;
       dynamicGroup.add(boothRoot);
+      boothGroups.set(booth.id, boothRoot);
       pickables.push(boothRoot);
 
-      // Raised booth platform (16cm tall standard exhibition floor)
       const platformH = 0.16;
       const platformColor = booth.status === 'Available' ? 0xdbeafe : 0xffffff;
       const platform = new THREE.Mesh(
         new THREE.BoxGeometry(booth.width, platformH, booth.depth),
-        new THREE.MeshStandardMaterial({
-          color: platformColor,
-          roughness: 0.45,
-          metalness: 0.1,
-        })
+        new THREE.MeshStandardMaterial({ color: platformColor, roughness: 0.45, metalness: 0.1 })
       );
       platform.position.y = platformH / 2;
       platform.receiveShadow = true;
@@ -495,7 +624,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       platform.userData = { boothId: booth.id };
       boothRoot.add(platform);
 
-      // Colored trim border along platform edge
       const trimMat = new THREE.MeshStandardMaterial({
         color: hasError ? 0xdc2626 : isSelected ? 0x1d4ed8 : new THREE.Color(booth.accentColor),
         roughness: 0.35,
@@ -508,7 +636,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       trimBack.position.z = -booth.depth / 2 + 0.05;
       boothRoot.add(trimBack);
 
-      // Contact shadow underneath platform
       const contact = new THREE.Mesh(
         new THREE.PlaneGeometry(booth.width * 1.12, booth.depth * 1.12),
         new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.55 })
@@ -517,7 +644,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       contact.position.y = 0.01;
       boothRoot.add(contact);
 
-      // Back backdrop wall + main LED screen
       const backH = Math.min(booth.height - 0.5, 4.2);
       if (booth.width >= 3) {
         const wallW = booth.width - 0.2;
@@ -530,7 +656,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         wall.receiveShadow = true;
         boothRoot.add(wall);
 
-        // Display screen graphic
         const screenW = Math.min(wallW * 0.72, 6.2);
         const screenH = Math.min(backH * 0.6, 3.0);
         const scrTex = createScreenTexture(booth.screenHeadline, booth.tagline, booth.accentColor, maxAniso);
@@ -541,7 +666,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         screenMesh.position.set(0, platformH + backH * 0.52, -booth.depth / 2 + 0.39);
         boothRoot.add(screenMesh);
 
-        // Overhead fascia gantry & sign for M/L/XL
         if (booth.width >= 6) {
           const trussH = booth.height - 0.35;
           for (const px of [-booth.width / 2 + 0.28, booth.width / 2 - 0.28]) {
@@ -569,10 +693,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           fascia.position.set(0, platformH + trussH - 0.22, booth.depth / 2 - 0.28);
           fascia.castShadow = true;
           boothRoot.add(fascia);
-        }
 
-        // Front reception counter (for M/L/XL)
-        if (booth.width >= 6) {
           const counter = new THREE.Mesh(
             new THREE.BoxGeometry(Math.min(2.4, booth.width * 0.28), 0.96, 0.65),
             new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.38, metalness: 0.35 })
@@ -583,8 +704,46 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         }
       }
 
-      // Composite industrial equipment inside authorized bounds
-      if (booth.equipmentKind !== 'empty') {
+      // Check if this booth has a local GLB/glTF preview uploaded
+      const hasCustomGlb =
+        customGlb && customGlb.boothId === booth.id && loadedGlbCacheRef.current?.url === customGlb.url;
+
+      if (hasCustomGlb && loadedGlbCacheRef.current) {
+        const cloned = loadedGlbCacheRef.current.root.clone(true);
+        cloned.scale.setScalar(customGlb.scale);
+        cloned.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(cloned);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+
+        // Ground bottom-center flush on booth platform
+        cloned.position.set(
+          booth.equipmentOffsetX - center.x,
+          platformH - box.min.y,
+          booth.equipmentOffsetZ - center.z
+        );
+        boothRoot.add(cloned);
+
+        const fitsBooth =
+          size.x <= booth.width - 0.4 &&
+          size.z <= booth.depth - 0.4 &&
+          size.y <= booth.height - 0.2;
+
+        // Show bounding box around uploaded GLB
+        const glbBox = new THREE.BoxHelper(cloned, fitsBooth ? 0x0f766e : 0xdc2626);
+        boothRoot.add(glbBox);
+
+        onGlbMeasuredRef.current?.({
+          fileName: customGlb.fileName,
+          width: Number(size.x.toFixed(2)),
+          depth: Number(size.z.toFixed(2)),
+          height: Number(size.y.toFixed(2)),
+          triangles: loadedGlbCacheRef.current.triangles,
+          fitsBooth,
+        });
+      } else if (booth.equipmentKind !== 'empty') {
         const eqScale =
           booth.tier === 'S' ? 0.85 : booth.tier === 'M' ? 0.95 : booth.tier === 'L' ? 1.05 : 1.15;
         const built = buildCompositeEquipment(booth.equipmentKind, booth.accentColor, eqScale, isSoftGl);
@@ -595,7 +754,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         }
       }
 
-      // Spatial bounds wireframe overlay (highlights red on spatial collision/error, cobalt when selected)
       if (showBounds || isSelected || hasError) {
         const boxGeo = new THREE.BoxGeometry(booth.width, booth.height, booth.depth);
         const edges = new THREE.EdgesGeometry(boxGeo);
@@ -611,9 +769,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         boothRoot.add(line);
       }
 
-      // Spatial anchor markers (Entrance + AI Agent Stand)
       if (showAnchors) {
-        // Entrance marker cone pointing +Z
         const entryPin = new THREE.Mesh(
           new THREE.ConeGeometry(0.28, 0.55, 8),
           new THREE.MeshBasicMaterial({ color: 0x1d4ed8 })
@@ -622,7 +778,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         entryPin.position.set(0, 0.45, booth.depth / 2 + 0.35);
         boothRoot.add(entryPin);
 
-        // AI Agent standing beacon
         const agentRing = new THREE.Mesh(
           new THREE.CylinderGeometry(0.36, 0.36, 0.06, 20),
           new THREE.MeshBasicMaterial({ color: 0x0f766e })
@@ -638,9 +793,29 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         boothRoot.add(agentPost);
       }
     }
-  }, [booths, activeHall, selectedBoothId, showBounds, showAnchors]);
 
-  // Smoothly focus camera on preset or selected booth
+    // Re-attach TransformControls gizmo in editor mode
+    if (mode === 'editor' && gizmoMode !== 'select' && selectedBoothId) {
+      const targetGroup = boothGroups.get(selectedBoothId);
+      if (targetGroup) {
+        transformControls.setMode(gizmoMode);
+        if (gizmoMode === 'translate') {
+          transformControls.showX = true;
+          transformControls.showY = false;
+          transformControls.showZ = true;
+          transformControls.setTranslationSnap(snapEnabled ? 0.5 : null);
+        } else {
+          transformControls.showX = false;
+          transformControls.showY = true;
+          transformControls.showZ = false;
+          transformControls.setRotationSnap(snapEnabled ? THREE.MathUtils.degToRad(15) : null);
+        }
+        transformControls.attach(targetGroup);
+      }
+    }
+  }, [booths, activeHall, selectedBoothId, showBounds, showAnchors, mode, gizmoMode, snapEnabled, customGlb, glbCacheTick]);
+
+  // Camera presets
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
@@ -664,7 +839,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
 
   useEffect(() => {
     const refs = sceneRefs.current;
-    if (!refs || !selectedBoothId) return;
+    if (!refs || !selectedBoothId || draggingGizmoRef.current || mode === 'editor') return;
     const b = booths.find((x) => x.id === selectedBoothId && x.hallId === activeHall);
     if (!b || cameraPreset === 'top') return;
     const dist = Math.max(b.width * 1.15, 11);
@@ -675,7 +850,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       pos: new THREE.Vector3(b.posX + fx * dist + 4, Math.max(6.2, b.height * 1.15), b.posZ + fz * dist),
       target: new THREE.Vector3(b.posX, 1.9, b.posZ),
     };
-  }, [selectedBoothId, activeHall]);
+  }, [selectedBoothId, activeHall, mode]);
 
   return (
     <div className="relative w-full h-full min-h-[420px] overflow-hidden bg-[#EEF2F6]">
@@ -684,13 +859,14 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       {webglLost && (
         <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-slate-800 z-20">
           <div className="text-center max-w-sm px-6">
-            <p className="font-display font-semibold text-base">WebGL 上下文已暂停</p>
-            <p className="text-sm text-slate-500 mt-1">正在等待 GPU 恢复渲染，展厅空间数据已安全保留。</p>
+            <p className="font-display font-semibold text-base">{t('WebGL 上下文已暂停', 'WebGL context paused')}</p>
+            <p className="text-sm text-slate-500 mt-1">
+              {t('正在等待 GPU 恢复渲染，展厅空间数据已安全保留。', 'Waiting for GPU recovery. Scene state is preserved.')}
+            </p>
           </div>
         </div>
       )}
 
-      {/* Subtle corner coordinate baseline label (no pill island) */}
       <div className="pointer-events-none absolute top-4 left-4 z-10 flex items-center gap-2 text-xs text-slate-600 font-mono bg-white/90 px-3 py-1.5 border border-slate-200 rounded-md">
         <span>{HALL_SPECS[activeHall].name}</span>
         <span className="text-slate-300">|</span>
@@ -699,7 +875,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         <span>Adapter: Three.js</span>
       </div>
 
-      {/* Collapsible Bottom Control Dock (Zero Viewport Occlusion) */}
       {showControlsDock && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[94vw]">
           <div className="flex flex-col items-center">
@@ -708,12 +883,11 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
               className="mb-1.5 flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-t-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              {dockCollapsed ? 'Show Controls' : 'Hide Controls'}
+              {dockCollapsed ? t('展开控制栏', 'Show Controls') : t('隐藏控制栏', 'Hide Controls')}
             </button>
 
             {!dockCollapsed && (
               <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg shadow-sm">
-                {/* Hall switcher */}
                 {onChangeHall && (
                   <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
                     {(['hall-a', 'hall-b'] as HallId[]).map((hid) => (
@@ -721,9 +895,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                         key={hid}
                         onClick={() => onChangeHall(hid)}
                         className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          activeHall === hid
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
+                          activeHall === hid ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         {HALL_SPECS[hid].name}
@@ -734,7 +906,6 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
 
                 <div className="h-5 w-px bg-slate-200 hidden sm:block" />
 
-                {/* Camera Presets */}
                 <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
                   <button
                     onClick={() => setCameraPreset('overview')}
@@ -743,7 +914,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                     }`}
                   >
                     <Move3d className="w-3.5 h-3.5" />
-                    Overview
+                    {t('总览', 'Overview')}
                   </button>
                   <button
                     onClick={() => setCameraPreset('atrium')}
@@ -752,7 +923,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                     }`}
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    Walkthrough
+                    {t('漫游', 'Walkthrough')}
                   </button>
                   <button
                     onClick={() => setCameraPreset('top')}
@@ -761,13 +932,12 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                     }`}
                   >
                     <Grid className="w-3.5 h-3.5" />
-                    Plan
+                    {t('平面图', 'Plan')}
                   </button>
                 </div>
 
                 <div className="h-5 w-px bg-slate-200 hidden sm:block" />
 
-                {/* Overlay Toggles */}
                 <button
                   onClick={() => setShowBounds((v) => !v)}
                   className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -775,7 +945,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  Bounds
+                  {t('边界框', 'Bounds')}
                 </button>
                 <button
                   onClick={() => setShowAnchors((v) => !v)}
@@ -784,7 +954,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                   }`}
                 >
                   <Compass className="w-3.5 h-3.5" />
-                  Anchors
+                  {t('锚点', 'Anchors')}
                 </button>
                 <button
                   onClick={() => setShowAisles((v) => !v)}
@@ -793,7 +963,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                   }`}
                 >
                   {showAisles ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                  Aisles
+                  {t('通道', 'Aisles')}
                 </button>
 
                 <button
@@ -801,7 +971,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
                   className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {animRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {animRunning ? 'Pause' : 'Play'}
+                  {animRunning ? t('暂停', 'Pause') : t('播放', 'Play')}
                 </button>
               </div>
             )}

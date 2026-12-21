@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AppRoute,
   AuditEntry,
@@ -22,8 +22,10 @@ import { WorldEditorView } from './components/WorldEditorView';
 import { ExhibitorPortalView } from './components/ExhibitorPortalView';
 import { EcosystemView } from './components/EcosystemView';
 import { DocsViewer } from './components/DocsViewer';
+import { LanguageProvider, useLang } from './i18n/LanguageContext';
 
 const STORAGE_KEY = 'pureexpo_v1_prototype_state';
+const MAX_HISTORY = 40;
 
 interface PersistedState {
   booths: BoothData[];
@@ -46,13 +48,17 @@ function loadPersisted(): PersistedState | null {
   return null;
 }
 
-export default function App() {
+function AppShell() {
+  const { lang, toggleLang, t } = useLang();
   const saved = loadPersisted();
   const [route, setRoute] = useState<AppRoute>('world');
   const [activeHall, setActiveHall] = useState<HallId>('hall-a');
   const [selectedBoothId, setSelectedBoothId] = useState<string | null>(null);
 
   const [booths, setBooths] = useState<BoothData[]>(saved?.booths ?? INITIAL_BOOTHS);
+  const [historyPast, setHistoryPast] = useState<BoothData[][]>([]);
+  const [historyFuture, setHistoryFuture] = useState<BoothData[][]>([]);
+
   const [leads, setLeads] = useState<LeadRecord[]>(saved?.leads ?? INITIAL_LEADS);
   const [submissions, setSubmissions] = useState<PackageSubmission[]>(
     saved?.submissions ?? INITIAL_SUBMISSIONS
@@ -67,13 +73,42 @@ export default function App() {
     }
   }, [booths, leads, submissions, audits]);
 
+  const pushHistorySnapshot = useCallback(() => {
+    setHistoryPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), booths]);
+    setHistoryFuture([]);
+  }, [booths]);
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1];
+      setHistoryFuture((fut) => [booths, ...fut.slice(0, MAX_HISTORY - 1)]);
+      setBooths(previous);
+      return past.slice(0, -1);
+    });
+  }, [booths]);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((fut) => {
+      if (fut.length === 0) return fut;
+      const next = fut[0];
+      setHistoryPast((past) => [...past.slice(-(MAX_HISTORY - 1)), booths]);
+      setBooths(next);
+      return fut.slice(1);
+    });
+  }, [booths]);
+
   const nowStamp = () => {
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
-  const handleUpdateBooth = (id: string, patch: Partial<BoothData>) => {
+  const handleUpdateBooth = (id: string, patch: Partial<BoothData>, skipHistory = false) => {
+    if (!skipHistory) {
+      setHistoryPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), booths]);
+      setHistoryFuture([]);
+    }
     setBooths((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
   };
 
@@ -84,6 +119,7 @@ export default function App() {
   };
 
   const handleAddBooth = (hallId: HallId) => {
+    pushHistorySnapshot();
     const count = booths.filter((b) => b.hallId === hallId).length + 1;
     const prefix = hallId === 'hall-a' ? 'A' : 'B';
     const newCode = `${prefix}-${100 + count}`;
@@ -96,7 +132,7 @@ export default function App() {
       width: 6,
       depth: 6,
       height: 4.5,
-      posX: hallId === 'hall-a' ? 0 : 0,
+      posX: 0,
       posZ: 9.5,
       rotY: 180,
       status: 'Available',
@@ -118,12 +154,7 @@ export default function App() {
       repAvailable: false,
       liveStreamTitle: '暂无直播排期',
       liveStreamViewers: 0,
-      permissions: {
-        owner: 'platform_official',
-        canMove: false,
-        canResize: false,
-        canDecorate: true,
-      },
+      permissions: { owner: 'platform_official', canMove: false, canResize: false, canDecorate: true },
       agent: {
         name: '官方展位助手',
         role: '招商咨询',
@@ -141,7 +172,7 @@ export default function App() {
           name: 'M 级标准展位使用权',
           category: 'Booth Allocation',
           specs: '6m × 6m × 4.5m · 含标准 AI 接待',
-          priceRange: '¥8,000 / 年',
+          priceRange: '¥8,000 – ¥12,000',
           leadTime: '即时开通',
           stockStatus: '可分配',
         },
@@ -163,11 +194,14 @@ export default function App() {
   };
 
   const handleDeleteBooth = (id: string) => {
+    pushHistorySnapshot();
     setBooths((prev) => prev.filter((b) => b.id !== id));
     if (selectedBoothId === id) setSelectedBoothId(null);
   };
 
   const handleResetLayout = () => {
+    setHistoryPast([]);
+    setHistoryFuture([]);
     setBooths(INITIAL_BOOTHS);
     setLeads(INITIAL_LEADS);
     setSubmissions(INITIAL_SUBMISSIONS);
@@ -191,7 +225,7 @@ export default function App() {
         actor: 'visitor.runtime',
         action: 'LEAD_CAPTURED',
         target: `${lead.boothCode} (${lead.companyName})`,
-        detail: `${lead.visitorName} 通过 ${lead.source} 提交采购线索。`,
+        detail: `${lead.visitorName} · ${lead.source}`,
       },
       ...prev,
     ]);
@@ -201,9 +235,7 @@ export default function App() {
     const target = submissions.find((s) => s.id === id);
     if (!target) return;
     setSubmissions((prev) =>
-      prev.map((s) =>
-        s.id === id ? { ...s, state: nextState, notes: note, updatedAt: nowStamp() } : s
-      )
+      prev.map((s) => (s.id === id ? { ...s, state: nextState, notes: note, updatedAt: nowStamp() } : s))
     );
     setAudits((prev) => [
       {
@@ -224,12 +256,7 @@ export default function App() {
     const nextVal = !b.capabilitiesGranted[capId];
     setBooths((prev) =>
       prev.map((x) =>
-        x.id === boothId
-          ? {
-              ...x,
-              capabilitiesGranted: { ...x.capabilitiesGranted, [capId]: nextVal },
-            }
-          : x
+        x.id === boothId ? { ...x, capabilitiesGranted: { ...x.capabilitiesGranted, [capId]: nextVal } } : x
       )
     );
     setAudits((prev) => [
@@ -239,7 +266,7 @@ export default function App() {
         actor: 'admin.platform',
         action: nextVal ? 'CAPABILITY_GRANTED' : 'CAPABILITY_REVOKED',
         target: `${b.code} -> ${capId}`,
-        detail: `运行时权限已更新为 ${nextVal ? 'ACTIVE' : 'DENIED'}。`,
+        detail: `${nextVal ? 'ACTIVE' : 'DENIED'}`,
       },
       ...prev,
     ]);
@@ -248,10 +275,9 @@ export default function App() {
   const handleInstallMarketplaceItem = (item: MarketplaceItem, targetBoothId: string) => {
     const b = booths.find((x) => x.id === targetBoothId);
     if (!b) return;
+    pushHistorySnapshot();
     const nextCaps = { ...b.capabilitiesGranted };
-    for (const c of item.capabilities) {
-      nextCaps[c] = true;
-    }
+    for (const c of item.capabilities) nextCaps[c] = true;
     setBooths((prev) =>
       prev.map((x) =>
         x.id === targetBoothId
@@ -273,7 +299,7 @@ export default function App() {
         actor: 'marketplace.installer',
         action: 'PACKAGE_INSTALLED',
         target: `${item.packageId}@${item.version} -> ${b.code}`,
-        detail: `已锁定不可变版本并授予声明能力（授权方式：${item.licenseType}）。`,
+        detail: item.licenseType,
       },
       ...prev,
     ]);
@@ -291,18 +317,16 @@ export default function App() {
   };
 
   const navItems: Array<{ id: AppRoute; label: string }> = [
-    { id: 'world', label: '3D World' },
-    { id: 'editor', label: 'World Editor' },
-    { id: 'exhibitor', label: 'Exhibitor' },
-    { id: 'ecosystem', label: 'Ecosystem' },
-    { id: 'docs', label: 'Docs' },
+    { id: 'world', label: t('3D 展厅', '3D World') },
+    { id: 'editor', label: t('空间编辑器', 'World Editor') },
+    { id: 'exhibitor', label: t('厂商后台', 'Exhibitor') },
+    { id: 'ecosystem', label: t('开放生态', 'Ecosystem') },
+    { id: 'docs', label: t('规范文档', 'Docs') },
   ];
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-[#0F172A]">
-      {/* Strict 3-Zone Top Bar Contract */}
       <header className="h-[61px] shrink-0 bg-white border-b border-slate-200 px-5 lg:px-8 flex items-center justify-between gap-8 z-30">
-        {/* Zone 1: Single-element Brand Wordmark */}
         <button
           onClick={() => setRoute('world')}
           className="font-display font-bold text-lg tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
@@ -310,7 +334,6 @@ export default function App() {
           PureExpo
         </button>
 
-        {/* Zone 2: 5 concise single-line navigation links */}
         <nav className="flex items-center gap-5 lg:gap-7 overflow-x-auto h-full">
           {navItems.map((item) => {
             const active = route === item.id;
@@ -323,26 +346,29 @@ export default function App() {
                 }`}
               >
                 {item.label}
-                {active && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#1D4ED8]" />
-                )}
+                {active && <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#1D4ED8]" />}
               </button>
             );
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action */}
-        <div className="shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            onClick={toggleLang}
+            className="px-2 py-1 text-xs font-mono font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            title="Switch Language"
+          >
+            {lang === 'zh' ? '中 / EN' : 'EN / 中'}
+          </button>
           <button
             onClick={handleExportActiveScene}
             className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Export Scene
+            {t('导出场景', 'Export Scene')}
           </button>
         </div>
       </header>
 
-      {/* Active Workspace Viewport */}
       <main className="flex-1 min-h-0">
         {route === 'world' && (
           <WorldVisitorView
@@ -362,6 +388,11 @@ export default function App() {
             activeHall={activeHall}
             onChangeHall={setActiveHall}
             onUpdateBooth={handleUpdateBooth}
+            onPushHistorySnapshot={pushHistorySnapshot}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            canUndo={historyPast.length > 0}
+            canRedo={historyFuture.length > 0}
             onAddBooth={handleAddBooth}
             onDeleteBooth={handleDeleteBooth}
             onResetLayout={handleResetLayout}
@@ -391,5 +422,13 @@ export default function App() {
         {route === 'docs' && <DocsViewer />}
       </main>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <LanguageProvider>
+      <AppShell />
+    </LanguageProvider>
   );
 }

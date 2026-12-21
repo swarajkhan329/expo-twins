@@ -7,9 +7,14 @@ import {
   Send,
   AlertTriangle,
   CheckCircle2,
+  PackagePlus,
+  Pencil,
+  Trash2,
+  Plus,
 } from 'lucide-react';
-import { AgentOpenness, BoothData, LeadRecord } from '../types/pureexpo';
-import { generateSimulatedAgentReply } from '../utils/validators';
+import { AgentOpenness, BoothData, LeadRecord, ProductItem } from '../types/pureexpo';
+import { AgentTurnContext, runAgentTurn } from '../utils/quotingAgent';
+import { useLang } from '../i18n/LanguageContext';
 
 interface ExhibitorPortalViewProps {
   booths: BoothData[];
@@ -19,15 +24,37 @@ interface ExhibitorPortalViewProps {
 
 const ACCENT_SWATCHES = ['#1D4ED8', '#0F766E', '#334155', '#B45309', '#1E40AF', '#7C2D12'];
 
+const EMPTY_PRODUCT: Omit<ProductItem, 'id'> = {
+  sku: '',
+  name: '',
+  category: 'Industrial Equipment',
+  specs: '',
+  priceRange: '¥100,000 – ¥120,000',
+  leadTime: '4 周',
+  stockStatus: '现货',
+};
+
 export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
   booths,
   leads,
   onUpdateBooth,
 }) => {
-  const [activeTab, setActiveTab] = useState<'decoration' | 'agent' | 'leads'>('decoration');
+  const { lang, t } = useLang();
+  const [activeTab, setActiveTab] = useState<'decoration' | 'catalog' | 'agent' | 'leads'>('catalog');
   const [boothId, setBoothId] = useState<string>(booths[0]?.id ?? '');
+
+  // Product Catalog CRUD state
+  const [editingProdId, setEditingProdId] = useState<string | null>(null);
+  const [formProd, setFormProd] = useState<Omit<ProductItem, 'id'>>(EMPTY_PRODUCT);
+
+  // Multi-turn Agent test state
   const [testPrompt, setTestPrompt] = useState('');
-  const [testReply, setTestReply] = useState<string | null>(null);
+  const [testHistory, setTestHistory] = useState<Array<{ role: 'visitor' | 'agent'; text: string }>>([]);
+  const [testCtx, setTestCtx] = useState<AgentTurnContext>({
+    selectedSku: null,
+    quantity: null,
+    awaitingQuantity: false,
+  });
 
   const booth = booths.find((b) => b.id === boothId) ?? booths[0];
   if (!booth) return null;
@@ -39,23 +66,83 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
 
   const boothLeads = leads.filter((l) => l.boothId === booth.id);
 
+  const handleSaveProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formProd.sku.trim() || !formProd.name.trim()) return;
+    if (editingProdId) {
+      onUpdateBooth(booth.id, {
+        products: booth.products.map((p) =>
+          p.id === editingProdId ? { ...formProd, id: editingProdId } : p
+        ),
+      });
+    } else {
+      const next: ProductItem = {
+        ...formProd,
+        id: `p-${Date.now()}`,
+      };
+      onUpdateBooth(booth.id, {
+        products: [...booth.products, next],
+      });
+    }
+    setEditingProdId(null);
+    setFormProd(EMPTY_PRODUCT);
+  };
+
+  const handleEditProduct = (p: ProductItem) => {
+    setEditingProdId(p.id);
+    setFormProd({
+      sku: p.sku,
+      name: p.name,
+      category: p.category,
+      specs: p.specs,
+      priceRange: p.priceRange,
+      leadTime: p.leadTime,
+      stockStatus: p.stockStatus,
+    });
+  };
+
+  const handleDeleteProduct = (prodId: string) => {
+    onUpdateBooth(booth.id, {
+      products: booth.products.filter((p) => p.id !== prodId),
+    });
+    if (editingProdId === prodId) {
+      setEditingProdId(null);
+      setFormProd(EMPTY_PRODUCT);
+    }
+  };
+
+  const handleTestSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testPrompt.trim()) return;
+    const res = runAgentTurn(booth, testPrompt, testCtx, lang);
+    setTestCtx(res.nextContext);
+    setTestHistory((prev) => [
+      ...prev,
+      { role: 'visitor', text: testPrompt.trim() },
+      { role: 'agent', text: res.reply.replace(/\*\*/g, '') },
+    ]);
+    setTestPrompt('');
+  };
+
   return (
     <div className="max-w-[1280px] mx-auto px-4 lg:px-8 py-6">
-      {/* Header & Tenant Selector */}
       <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
-          <p className="text-xs text-slate-500 font-medium">Exhibitor Portal · 授权区域经营后台</p>
+          <p className="text-xs text-slate-500 font-medium">Exhibitor Portal · {t('授权区域经营后台', 'Tenant Workspace')}</p>
           <h1 className="font-display font-bold text-2xl text-slate-900 mt-1">
-            {booth.companyName} 数字展厅管理
+            {booth.companyName}
           </h1>
         </div>
         <div className="flex items-center gap-3">
-          <label className="text-xs text-slate-600">当前切换租户展位</label>
+          <label className="text-xs text-slate-600">{t('切换租户展位', 'Active Booth')}</label>
           <select
             value={booth.id}
             onChange={(e) => {
               setBoothId(e.target.value);
-              setTestReply(null);
+              setEditingProdId(null);
+              setFormProd(EMPTY_PRODUCT);
+              setTestHistory([]);
+              setTestCtx({ selectedSku: null, quantity: null, awaitingQuantity: false });
             }}
             className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
           >
@@ -68,8 +155,17 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
         </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-slate-200/60 rounded-lg w-fit mt-5">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/60 rounded-lg w-fit mt-5">
+        <button
+          onClick={() => setActiveTab('catalog')}
+          className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+            activeTab === 'catalog' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <PackagePlus className="w-3.5 h-3.5" />
+          {t('产品目录 CRUD', 'Product Catalog')}
+          <span className="font-mono text-slate-500 ml-1 tabular-nums">{booth.products.length}</span>
+        </button>
         <button
           onClick={() => setActiveTab('decoration')}
           className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
@@ -77,7 +173,7 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
           }`}
         >
           <Palette className="w-3.5 h-3.5" />
-          展位装修与边界
+          {t('展位装修与边界', 'Decoration')}
         </button>
         <button
           onClick={() => setActiveTab('agent')}
@@ -95,62 +191,217 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
           }`}
         >
           <Users className="w-3.5 h-3.5" />
-          线索与数据分析
+          {t('线索与数据', 'Leads')}
           <span className="font-mono text-slate-500 ml-1 tabular-nums">{boothLeads.length}</span>
         </button>
       </div>
 
-      {/* Tab Body */}
       <div className="mt-6">
-        {activeTab === 'decoration' && (
+        {/* Product Catalog CRUD */}
+        {activeTab === 'catalog' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left: Editable Authorized Properties */}
-            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-6">
-              <div>
-                <h2 className="font-display font-semibold text-base text-slate-900">授权装修配置</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  修改会实时同步至 3D Exhibition World，并在渲染时接受包围盒越界校验。
-                </p>
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+                <h2 className="font-display font-semibold text-sm text-slate-900">
+                  {t('已上架产品 SKU（实时同步至 3D 展厅与 AI 报价）', 'Catalog SKUs (synced live to 3D drawer & AI quoting)')}
+                </h2>
+                <span className="text-xs font-mono text-slate-500 tabular-nums">{booth.products.length}</span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {booth.products.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    {t('当前暂无产品 SKU，请在右侧表单新增。', 'No SKUs yet. Use the form on the right to add one.')}
+                  </div>
+                ) : (
+                  booth.products.map((prod) => (
+                    <div key={prod.id} className="p-4 flex items-start justify-between gap-4 hover:bg-slate-50/70">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-[#1D4ED8]">{prod.sku}</span>
+                          <span className="text-sm font-semibold text-slate-900 truncate">{prod.name}</span>
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1">{prod.specs}</p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1.5 tabular-nums">
+                          <span>{prod.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{prod.priceRange}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{prod.leadTime}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{prod.stockStatus}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() => handleEditProduct(prod)}
+                          aria-label={t('编辑', 'Edit')}
+                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteProduct(prod.id)}
+                          aria-label={t('删除', 'Delete')}
+                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleSaveProduct}
+              className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5 space-y-3.5 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-display font-semibold text-sm text-slate-900">
+                  {editingProdId ? t('编辑产品 SKU', 'Edit Product SKU') : t('新增产品 SKU', 'Add Product SKU')}
+                </h2>
+                {editingProdId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProdId(null);
+                      setFormProd(EMPTY_PRODUCT);
+                    }}
+                    className="text-slate-500 hover:text-slate-900 cursor-pointer"
+                  >
+                    {t('取消编辑', 'Cancel')}
+                  </button>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">品牌显示名称</label>
+                  <label className="block text-slate-600 mb-1">SKU *</label>
                   <input
-                    value={booth.companyName}
-                    onChange={(e) => onUpdateBooth(booth.id, { companyName: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                    required
+                    value={formProd.sku}
+                    onChange={(e) => setFormProd({ ...formProd, sku: e.target.value })}
+                    placeholder="NX-R100"
+                    className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">官方允许模板</label>
+                  <label className="block text-slate-600 mb-1">{t('分类', 'Category')}</label>
                   <input
-                    value={booth.templateName}
-                    onChange={(e) => onUpdateBooth(booth.id, { templateName: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                    value={formProd.category}
+                    onChange={(e) => setFormProd({ ...formProd, category: e.target.value })}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">主屏幕展示标题</label>
+                <label className="block text-slate-600 mb-1">{t('产品名称 *', 'Product Name *')}</label>
                 <input
-                  value={booth.screenHeadline}
-                  onChange={(e) => onUpdateBooth(booth.id, { screenHeadline: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                  required
+                  value={formProd.name}
+                  onChange={(e) => setFormProd({ ...formProd, name: e.target.value })}
+                  placeholder={t('例如：NX-R100 重载码垛机器人', 'e.g. NX-R100 Heavy Palletizer')}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-2">品牌主色</label>
+                <label className="block text-slate-600 mb-1">{t('核心规格参数', 'Technical Specs')}</label>
+                <input
+                  value={formProd.specs}
+                  onChange={(e) => setFormProd({ ...formProd, specs: e.target.value })}
+                  placeholder={t('负载 100kg · 臂展 2,600mm · IP65', 'Payload 100kg · Reach 2,600mm · IP65')}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">{t('参考价格区间（供 AI 报价解析）', 'Price Range (AI quote source)')}</label>
+                  <input
+                    value={formProd.priceRange}
+                    onChange={(e) => setFormProd({ ...formProd, priceRange: e.target.value })}
+                    placeholder="¥280,000 – ¥320,000"
+                    className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">{t('交期', 'Lead Time')}</label>
+                  <input
+                    value={formProd.leadTime}
+                    onChange={(e) => setFormProd({ ...formProd, leadTime: e.target.value })}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-600 mb-1">{t('库存状态', 'Stock Status')}</label>
+                <input
+                  value={formProd.stockStatus}
+                  onChange={(e) => setFormProd({ ...formProd, stockStatus: e.target.value })}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full flex items-center justify-center gap-1.5 py-2 font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {editingProdId ? t('保存修改', 'Save Changes') : t('添加到展位目录', 'Add to Catalog')}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Decoration */}
+        {activeTab === 'decoration' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-6">
+              <div>
+                <h2 className="font-display font-semibold text-base text-slate-900">{t('授权装修配置', 'Authorized Decoration')}</h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  {t('修改实时同步至 3D Exhibition World。', 'Changes sync live to the 3D Exhibition World.')}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">{t('品牌名称', 'Brand Name')}</label>
+                  <input
+                    value={booth.companyName}
+                    onChange={(e) => onUpdateBooth(booth.id, { companyName: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">{t('允许模板', 'Template')}</label>
+                  <input
+                    value={booth.templateName}
+                    onChange={(e) => onUpdateBooth(booth.id, { templateName: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">{t('主屏幕展示标题', 'Main Screen Headline')}</label>
+                <input
+                  value={booth.screenHeadline}
+                  onChange={(e) => onUpdateBooth(booth.id, { screenHeadline: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-2">{t('品牌主色', 'Accent Color')}</label>
                 <div className="flex items-center gap-2.5">
                   {ACCENT_SWATCHES.map((hex) => (
                     <button
                       key={hex}
                       onClick={() => onUpdateBooth(booth.id, { accentColor: hex })}
-                      aria-label={`选择品牌色 ${hex}`}
-                      className={`w-7 h-7 rounded-md cursor-pointer transition-transform ${
-                        booth.accentColor === hex ? 'ring-2 ring-offset-2 ring-slate-900 scale-105' : ''
+                      className={`w-7 h-7 rounded-md cursor-pointer ${
+                        booth.accentColor === hex ? 'ring-2 ring-offset-2 ring-slate-900' : ''
                       }`}
                       style={{ backgroundColor: hex }}
                     />
@@ -158,28 +409,25 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
                   <span className="text-xs font-mono text-slate-500 ml-2">{booth.accentColor}</span>
                 </div>
               </div>
-
-              {/* Local equipment offset with live boundary check */}
               <div className="pt-5 border-t border-slate-200 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-900">设备局部偏移（相对展位中心）</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">{t('设备局部偏移', 'Local Equipment Offset')}</h3>
                   {offsetExceeded ? (
                     <span className="flex items-center gap-1 text-xs font-medium text-red-700">
                       <AlertTriangle className="w-3.5 h-3.5" />
-                      越界告警（拦截风险）
+                      {t('越界告警', 'Near / Out of Bounds')}
                     </span>
                   ) : (
                     <span className="flex items-center gap-1 text-xs font-medium text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      在授权边界内
+                      {t('边界合规', 'Within Bounds')}
                     </span>
                   )}
                 </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <div className="flex justify-between text-xs text-slate-600 mb-1 tabular-nums">
-                      <span>局部偏移 X</span>
+                      <span>X</span>
                       <span className="font-mono">{booth.equipmentOffsetX.toFixed(1)} m</span>
                     </div>
                     <input
@@ -194,7 +442,7 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
                   </div>
                   <div>
                     <div className="flex justify-between text-xs text-slate-600 mb-1 tabular-nums">
-                      <span>局部偏移 Z</span>
+                      <span>Z</span>
                       <span className="font-mono">{booth.equipmentOffsetZ.toFixed(1)} m</span>
                     </div>
                     <input
@@ -208,37 +456,29 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
                     />
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  可将滑块拖至边缘以测试边界校验拦截逻辑。安全建议范围：X/Z ∈ [−{maxOffsetX.toFixed(1)}m, +{maxOffsetX.toFixed(1)}m]。
-                </p>
               </div>
             </div>
 
-            {/* Right: Locked Official Boundaries (RBAC Enforcement Demo) */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-6 space-y-4">
               <div className="flex items-center gap-2 text-slate-900">
                 <Lock className="w-4 h-4 text-slate-500" />
-                <h2 className="font-display font-semibold text-base">官方锁定空间参数（只读）</h2>
+                <h2 className="font-display font-semibold text-base">{t('官方锁定空间参数（只读）', 'Platform-Locked Bounds')}</h2>
               </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                依据《PureExpo 空间标准与权限边界规范》，展位世界坐标、尺寸、限高与公共通道净宽由平台官方统一管理，厂商管理员不可越权修改。如需调整请向官方提交工单。
-              </p>
-
               <dl className="divide-y divide-slate-100 border border-slate-200 rounded-md text-xs font-mono tabular-nums">
                 <div className="px-3.5 py-2.5 flex justify-between bg-slate-50">
-                  <dt className="text-slate-500 font-sans">展位编号 / 等级</dt>
+                  <dt className="text-slate-500 font-sans">{t('展位编号 / 等级', 'Code / Tier')}</dt>
                   <dd className="text-slate-900 font-semibold">{booth.code} · {booth.tier}</dd>
                 </div>
                 <div className="px-3.5 py-2.5 flex justify-between">
-                  <dt className="text-slate-500 font-sans">占地尺寸（米）</dt>
-                  <dd className="text-slate-900">{booth.width}m × {booth.depth}m ({booth.width * booth.depth} m²)</dd>
+                  <dt className="text-slate-500 font-sans">{t('占地尺寸', 'Footprint')}</dt>
+                  <dd className="text-slate-900">{booth.width}m × {booth.depth}m</dd>
                 </div>
                 <div className="px-3.5 py-2.5 flex justify-between">
-                  <dt className="text-slate-500 font-sans">最大净高限制</dt>
+                  <dt className="text-slate-500 font-sans">{t('限高', 'Max Height')}</dt>
                   <dd className="text-slate-900">{booth.height.toFixed(1)} m</dd>
                 </div>
                 <div className="px-3.5 py-2.5 flex justify-between">
-                  <dt className="text-slate-500 font-sans">世界坐标 (X, Y, Z)</dt>
+                  <dt className="text-slate-500 font-sans">{t('世界坐标', 'World Pos')}</dt>
                   <dd className="text-slate-900">[{booth.posX.toFixed(1)}, 0.0, {booth.posZ.toFixed(1)}]</dd>
                 </div>
                 <div className="px-3.5 py-2.5 flex justify-between">
@@ -250,202 +490,137 @@ export const ExhibitorPortalView: React.FC<ExhibitorPortalViewProps> = ({
           </div>
         )}
 
+        {/* Agent Studio */}
         {activeTab === 'agent' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-5">
-              <div>
-                <h2 className="font-display font-semibold text-base text-slate-900">Agent Studio 配置</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  支持三级开放模式，严禁在前端或资源包中保存长期 LLM API Key。
-                </p>
+              <h2 className="font-display font-semibold text-base text-slate-900">Agent Studio</h2>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'Level 1', desc: t('可视化配置', 'Visual Config') },
+                  { id: 'Level 2', desc: 'API / Webhook' },
+                  { id: 'Level 3', desc: 'Custom Runtime' },
+                ] as Array<{ id: AgentOpenness; desc: string }>).map((lvl) => (
+                  <button
+                    key={lvl.id}
+                    onClick={() => onUpdateBooth(booth.id, { agent: { ...booth.agent, openness: lvl.id } })}
+                    className={`p-3 text-left rounded-md border transition-colors cursor-pointer ${
+                      booth.agent.openness === lvl.id ? 'border-[#1D4ED8] bg-[#1D4ED8]/5' : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-slate-900">{lvl.id}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{lvl.desc}</div>
+                  </button>
+                ))}
               </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-2">接入开放度等级</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {([
-                    { id: 'Level 1', desc: '可视化人设与知识库' },
-                    { id: 'Level 2', desc: 'API / Webhook 业务联动' },
-                    { id: 'Level 3', desc: '自定义 Agent Runtime' },
-                  ] as Array<{ id: AgentOpenness; desc: string }>).map((lvl) => (
-                    <button
-                      key={lvl.id}
-                      onClick={() =>
-                        onUpdateBooth(booth.id, { agent: { ...booth.agent, openness: lvl.id } })
-                      }
-                      className={`p-3 text-left rounded-md border transition-colors cursor-pointer ${
-                        booth.agent.openness === lvl.id
-                          ? 'border-[#1D4ED8] bg-[#1D4ED8]/5'
-                          : 'border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="text-xs font-semibold text-slate-900">{lvl.id}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">{lvl.desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">接待员名称</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">{t('接待员名称', 'Agent Name')}</label>
                   <input
                     value={booth.agent.name}
-                    onChange={(e) =>
-                      onUpdateBooth(booth.id, { agent: { ...booth.agent, name: e.target.value } })
-                    }
+                    onChange={(e) => onUpdateBooth(booth.id, { agent: { ...booth.agent, name: e.target.value } })}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">接待风格</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">{t('接待风格', 'Personality')}</label>
                   <input
                     value={booth.agent.personality}
-                    onChange={(e) =>
-                      onUpdateBooth(booth.id, { agent: { ...booth.agent, personality: e.target.value } })
-                    }
+                    onChange={(e) => onUpdateBooth(booth.id, { agent: { ...booth.agent, personality: e.target.value } })}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
                   />
                 </div>
               </div>
-
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">进馆主动问候语</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">{t('主动问候语', 'Greeting')}</label>
                 <textarea
                   rows={3}
                   value={booth.agent.greeting}
-                  onChange={(e) =>
-                    onUpdateBooth(booth.id, { agent: { ...booth.agent, greeting: e.target.value } })
-                  }
+                  onChange={(e) => onUpdateBooth(booth.id, { agent: { ...booth.agent, greeting: e.target.value } })}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
                 />
               </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">转人工规则（Human Handoff）</label>
-                <input
-                  value={booth.agent.handoffThreshold}
-                  onChange={(e) =>
-                    onUpdateBooth(booth.id, { agent: { ...booth.agent, handoffThreshold: e.target.value } })
-                  }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-                />
-              </div>
-
-              {booth.agent.openness !== 'Level 1' && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    外部 Webhook / Agent Connector Endpoint
-                  </label>
-                  <input
-                    value={booth.agent.endpointUrl}
-                    onChange={(e) =>
-                      onUpdateBooth(booth.id, { agent: { ...booth.agent, endpointUrl: e.target.value } })
-                    }
-                    placeholder="https://api.your-company.example/agent-hook"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
-                  />
-                </div>
-              )}
             </div>
 
-            {/* Right: Live Test Bench */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-6 space-y-4">
-              <h2 className="font-display font-semibold text-base text-slate-900">实时测试台</h2>
-              <p className="text-xs text-slate-500">基于当前展位产品目录验证回复逻辑。</p>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!testPrompt.trim()) return;
-                  setTestReply(generateSimulatedAgentReply(booth, testPrompt));
-                }}
-                className="flex gap-2"
-              >
+              <div className="flex items-center justify-between">
+                <h2 className="font-display font-semibold text-base text-slate-900">{t('多轮报价测试台', 'Multi-Turn Quote Bench')}</h2>
+                <button
+                  onClick={() => {
+                    setTestHistory([]);
+                    setTestCtx({ selectedSku: null, quantity: null, awaitingQuantity: false });
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  {t('清空', 'Clear')}
+                </button>
+              </div>
+              <div className="h-60 overflow-y-auto space-y-2 p-3 bg-slate-50 border border-slate-200 rounded-md text-xs">
+                {testHistory.length === 0 ? (
+                  <p className="text-slate-500">
+                    {t('试试输入“报价” → 再输入“5 台”，测试多轮阶梯报价。', 'Try "Quote" then "5 units" to test multi-turn volume pricing.')}
+                  </p>
+                ) : (
+                  testHistory.map((m, i) => (
+                    <div
+                      key={i}
+                      className={`p-2.5 rounded whitespace-pre-wrap leading-relaxed ${
+                        m.role === 'visitor' ? 'bg-[#1D4ED8] text-white ml-6' : 'bg-white border border-slate-200 text-slate-800 mr-4'
+                      }`}
+                    >
+                      {m.text}
+                    </div>
+                  ))
+                )}
+              </div>
+              <form onSubmit={handleTestSend} className="flex gap-2">
                 <input
                   value={testPrompt}
                   onChange={(e) => setTestPrompt(e.target.value)}
-                  placeholder="例如：你们的参考价格和交期是多少？"
-                  className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                  placeholder={t('输入询价或数量...', 'Type inquiry or quantity...')}
+                  className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-md"
                 />
-                <button
-                  type="submit"
-                  className="px-3 py-2 bg-[#1D4ED8] text-white rounded-md hover:bg-[#1E40AF] cursor-pointer"
-                >
+                <button type="submit" className="px-3 py-2 bg-[#1D4ED8] text-white rounded-md cursor-pointer">
                   <Send className="w-3.5 h-3.5" />
                 </button>
               </form>
-
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700 whitespace-pre-wrap leading-relaxed min-h-[140px]">
-                {testReply ?? `默认开场白：\n${booth.agent.greeting}`}
-              </div>
             </div>
           </div>
         )}
 
+        {/* Leads */}
         {activeTab === 'leads' && (
-          <div className="space-y-5">
-            {/* Simple KPI strip (clean typography, tabular nums) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              {[
-                { label: '当前展位线索', value: String(boothLeads.length) },
-                { label: '平台总线索数', value: String(leads.length) },
-                { label: '已授权产品 SKU', value: String(booth.products.length) },
-                {
-                  label: '已授能力项',
-                  value: `${Object.values(booth.capabilitiesGranted).filter(Boolean).length} / 10`,
-                },
-              ].map((stat) => (
-                <div key={stat.label} className="bg-white border border-slate-200 rounded-lg p-4">
-                  <div className="text-xs text-slate-500">{stat.label}</div>
-                  <div className="text-2xl font-display font-bold text-slate-900 mt-1 tabular-nums">{stat.value}</div>
-                </div>
-              ))}
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="font-display font-semibold text-sm text-slate-900">{t('商务采购线索记录', 'Business Leads')}</h2>
+              <span className="text-xs font-mono text-slate-500 tabular-nums">{leads.length}</span>
             </div>
-
-            {/* Leads Table */}
-            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-                <h2 className="font-display font-semibold text-sm text-slate-900">商务采购线索记录</h2>
-                <span className="text-xs text-slate-500">在 3D World 展位抽屉提交的线索会实时出现在此</span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                    <tr>
-                      <th className="px-5 py-2.5 font-medium">展位</th>
-                      <th className="px-5 py-2.5 font-medium">访客 / 企业</th>
-                      <th className="px-5 py-2.5 font-medium">意向摘要</th>
-                      <th className="px-5 py-2.5 font-medium">来源</th>
-                      <th className="px-5 py-2.5 font-medium">状态</th>
-                      <th className="px-5 py-2.5 font-medium text-right">时间</th>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-5 py-2.5 font-medium">{t('展位', 'Booth')}</th>
+                    <th className="px-5 py-2.5 font-medium">{t('访客 / 企业', 'Visitor / Org')}</th>
+                    <th className="px-5 py-2.5 font-medium">{t('意向摘要', 'Summary')}</th>
+                    <th className="px-5 py-2.5 font-medium">{t('来源', 'Source')}</th>
+                    <th className="px-5 py-2.5 font-medium text-right">{t('时间', 'Time')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {leads.map((lead) => (
+                    <tr key={lead.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3 font-mono font-semibold text-slate-900">{lead.boothCode}</td>
+                      <td className="px-5 py-3">
+                        <div className="font-medium text-slate-900">{lead.visitorName}</div>
+                        <div className="text-slate-500">{lead.visitorOrg}</div>
+                      </td>
+                      <td className="px-5 py-3 text-slate-700 max-w-sm">{lead.interest}</td>
+                      <td className="px-5 py-3 text-slate-600">{lead.source}</td>
+                      <td className="px-5 py-3 text-right font-mono text-slate-500 tabular-nums">{lead.createdAt}</td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {leads.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
-                          暂无线索记录。前往 3D World 点击任意展位即可提交预约测试。
-                        </td>
-                      </tr>
-                    ) : (
-                      leads.map((lead) => (
-                        <tr key={lead.id} className="hover:bg-slate-50/70">
-                          <td className="px-5 py-3 font-mono font-semibold text-slate-900">{lead.boothCode}</td>
-                          <td className="px-5 py-3">
-                            <div className="font-medium text-slate-900">{lead.visitorName}</div>
-                            <div className="text-slate-500">{lead.visitorOrg}</div>
-                          </td>
-                          <td className="px-5 py-3 text-slate-700 max-w-xs">{lead.interest}</td>
-                          <td className="px-5 py-3 text-slate-600">{lead.source}</td>
-                          <td className="px-5 py-3 font-medium text-slate-900">{lead.status}</td>
-                          <td className="px-5 py-3 text-right font-mono text-slate-500 tabular-nums">{lead.createdAt}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

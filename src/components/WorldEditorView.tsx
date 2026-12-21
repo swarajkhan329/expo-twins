@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -9,6 +9,15 @@ import {
   Grid,
   Move3d,
   ChevronRight,
+  Undo2,
+  Redo2,
+  MousePointer2,
+  Move,
+  RotateCw,
+  Magnet,
+  Upload,
+  Box,
+  X,
 } from 'lucide-react';
 import {
   AllocationStatus,
@@ -18,18 +27,29 @@ import {
   HallId,
   TIER_PRESETS,
 } from '../types/pureexpo';
-import { ExhibitionScene3D } from './ExhibitionScene3D';
+import {
+  CustomGlbPreview,
+  ExhibitionScene3D,
+  GizmoMode,
+  GlbBoundsMeasurement,
+} from './ExhibitionScene3D';
 import {
   buildSceneSchemaJSON,
   degToQuaternionY,
   validateHallSpatialRules,
 } from '../utils/validators';
+import { useLang } from '../i18n/LanguageContext';
 
 interface WorldEditorViewProps {
   booths: BoothData[];
   activeHall: HallId;
   onChangeHall: (hall: HallId) => void;
-  onUpdateBooth: (id: string, patch: Partial<BoothData>) => void;
+  onUpdateBooth: (id: string, patch: Partial<BoothData>, skipHistory?: boolean) => void;
+  onPushHistorySnapshot: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
   onAddBooth: (hallId: HallId) => void;
   onDeleteBooth: (id: string) => void;
   onResetLayout: () => void;
@@ -40,20 +60,83 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   activeHall,
   onChangeHall,
   onUpdateBooth,
+  onPushHistorySnapshot,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
   onAddBooth,
   onDeleteBooth,
   onResetLayout,
 }) => {
+  const { t } = useLang();
   const [selectedId, setSelectedId] = useState<string | null>(
     booths.find((b) => b.hallId === activeHall)?.id ?? null
   );
-  const [viewMode, setViewMode] = useState<'top' | 'perspective'>('top');
+  const [viewMode, setViewMode] = useState<'top' | 'perspective'>('perspective');
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode>('translate');
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [showJson, setShowJson] = useState(false);
+
+  const [customGlb, setCustomGlb] = useState<CustomGlbPreview | null>(null);
+  const [glbMeasurement, setGlbMeasurement] = useState<GlbBoundsMeasurement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const hallBooths = useMemo(() => booths.filter((b) => b.hallId === activeHall), [booths, activeHall]);
   const selectedBooth = booths.find((b) => b.id === selectedId) ?? hallBooths[0] ?? null;
   const spatialReport = useMemo(() => validateHallSpatialRules(booths, activeHall), [booths, activeHall]);
   const sceneJson = useMemo(() => JSON.stringify(buildSceneSchemaJSON(booths, activeHall), null, 2), [booths, activeHall]);
+
+  // Keyboard shortcuts: G (move), R (rotate), Esc (select), Ctrl+Z (undo), Ctrl+Shift+Z (redo)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          if (canRedo) onRedo();
+        } else {
+          if (canUndo) onUndo();
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === 'g') setGizmoMode('translate');
+      if (e.key.toLowerCase() === 'r') setGizmoMode('rotate');
+      if (e.key === 'Escape') setGizmoMode('select');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canUndo, canRedo, onUndo, onRedo]);
+
+  // Cleanup GLB Object URL on unmount or replace
+  useEffect(() => {
+    return () => {
+      if (customGlb?.url) URL.revokeObjectURL(customGlb.url);
+    };
+  }, [customGlb?.url]);
+
+  const handleGlbUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedBooth) return;
+    if (customGlb?.url) URL.revokeObjectURL(customGlb.url);
+    const url = URL.createObjectURL(file);
+    setCustomGlb({
+      boothId: selectedBooth.id,
+      url,
+      fileName: file.name,
+      scale: 1,
+    });
+    e.target.value = '';
+  };
+
+  const handleClearGlb = () => {
+    if (customGlb?.url) URL.revokeObjectURL(customGlb.url);
+    setCustomGlb(null);
+    setGlbMeasurement(null);
+  };
 
   const handleExportScene = () => {
     const blob = new Blob([sceneJson], { type: 'application/json' });
@@ -84,8 +167,9 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   return (
     <div className="flex flex-col h-[calc(100vh-61px)] bg-[#F6F7F9]">
       {/* Editor Toolbar */}
-      <div className="px-4 lg:px-6 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="px-4 lg:px-6 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Hall switch */}
           <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
             {(['hall-a', 'hall-b'] as HallId[]).map((hid) => (
               <button
@@ -95,7 +179,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                   const first = booths.find((b) => b.hallId === hid);
                   setSelectedId(first?.id ?? null);
                 }}
-                className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
                   activeHall === hid ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -104,43 +188,113 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
+          {/* Gizmo Tools */}
+          <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-md">
+            <button
+              onClick={() => setGizmoMode('select')}
+              title={t('选择 (Esc)', 'Select (Esc)')}
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                gizmoMode === 'select' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <MousePointer2 className="w-3.5 h-3.5" />
+              {t('选择', 'Select')}
+            </button>
+            <button
+              onClick={() => setGizmoMode('translate')}
+              title={t('拖拽移动 (G)', 'Move Gizmo (G)')}
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                gizmoMode === 'translate' ? 'bg-white text-[#1D4ED8] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Move className="w-3.5 h-3.5" />
+              {t('移动', 'Move')}
+            </button>
+            <button
+              onClick={() => setGizmoMode('rotate')}
+              title={t('旋转朝向 (R)', 'Rotate Gizmo (R)')}
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                gizmoMode === 'rotate' ? 'bg-white text-[#1D4ED8] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              {t('旋转', 'Rotate')}
+            </button>
+          </div>
+
+          {/* Snap Toggle */}
+          <button
+            onClick={() => setSnapEnabled((v) => !v)}
+            className={`flex items-center gap-1 px-2 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+              snapEnabled
+                ? 'border-[#1D4ED8] bg-[#1D4ED8]/8 text-[#1D4ED8]'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Magnet className="w-3.5 h-3.5" />
+            {t('吸附', 'Snap')}
+          </button>
+
+          {/* Undo / Redo */}
+          <div className="flex items-center gap-1">
+            <button
+              onClick={onUndo}
+              disabled={!canUndo}
+              title={t('撤销 (Ctrl+Z)', 'Undo (Ctrl+Z)')}
+              className="flex items-center gap-1 px-2 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              {t('撤销', 'Undo')}
+            </button>
+            <button
+              onClick={onRedo}
+              disabled={!canRedo}
+              title={t('重做 (Ctrl+Shift+Z)', 'Redo (Ctrl+Shift+Z)')}
+              className="flex items-center gap-1 px-2 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+              {t('重做', 'Redo')}
+            </button>
+          </div>
+
+          {/* View Mode */}
+          <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-md">
             <button
               onClick={() => setViewMode('top')}
-              className={`flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
                 viewMode === 'top' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Grid className="w-3.5 h-3.5" />
-              俯视平面图
+              {t('平面', 'Plan')}
             </button>
             <button
               onClick={() => setViewMode('perspective')}
-              className={`flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
                 viewMode === 'perspective' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Move3d className="w-3.5 h-3.5" />
-              3D 透视
+              3D
             </button>
           </div>
 
-          {/* Spatial Validation Status */}
-          <div className="flex items-center gap-2 text-xs font-medium pl-2">
+          {/* Validation Summary */}
+          <div className="flex items-center gap-1.5 text-xs font-medium pl-1">
             {spatialReport.valid && spatialReport.warnings.length === 0 ? (
-              <span className="flex items-center gap-1.5 text-emerald-700">
+              <span className="flex items-center gap-1 text-emerald-700">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                空间校验通过
+                {t('校验通过', 'Valid')}
               </span>
             ) : spatialReport.errors.length > 0 ? (
-              <span className="flex items-center gap-1.5 text-red-700 tabular-nums">
+              <span className="flex items-center gap-1 text-red-700 tabular-nums">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                {spatialReport.errors.length} 项空间冲突
+                {spatialReport.errors.length} {t('项冲突', 'errors')}
               </span>
             ) : (
-              <span className="flex items-center gap-1.5 text-amber-700 tabular-nums">
+              <span className="flex items-center gap-1 text-amber-700 tabular-nums">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                {spatialReport.warnings.length} 项通道提示
+                {spatialReport.warnings.length} {t('项提醒', 'warnings')}
               </span>
             )}
           </div>
@@ -152,27 +306,27 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            新增标准展位
+            {t('新增展位', 'Add Booth')}
           </button>
           <button
             onClick={() => setShowJson((v) => !v)}
-            className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {showJson ? '返回画布' : '查看 Scene JSON'}
+            {showJson ? t('返回画布', 'Canvas') : 'JSON'}
           </button>
           <button
             onClick={handleExportScene}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            导出 scene.json
+            {t('导出', 'Export')}
           </button>
           <button
             onClick={onResetLayout}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            重置
+            {t('重置', 'Reset')}
           </button>
         </div>
       </div>
@@ -180,9 +334,9 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
       {/* Main 3-Pane Editor Layout */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left: Scene Hierarchy */}
-        <aside className="hidden md:flex w-64 shrink-0 bg-white border-r border-slate-200 flex-col">
+        <aside className="hidden md:flex w-60 shrink-0 bg-white border-r border-slate-200 flex-col">
           <div className="px-4 py-3 border-b border-slate-200">
-            <h2 className="text-xs font-display font-semibold text-slate-900">场景层级树</h2>
+            <h2 className="text-xs font-display font-semibold text-slate-900">{t('场景层级树', 'Scene Hierarchy')}</h2>
             <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
               {HALL_SPECS[activeHall].width}m × {HALL_SPECS[activeHall].depth}m × {HALL_SPECS[activeHall].height}m
             </p>
@@ -225,7 +379,6 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
             </div>
           </div>
 
-          {/* Spatial Issues Feed */}
           {(spatialReport.errors.length > 0 || spatialReport.warnings.length > 0) && (
             <div className="border-t border-slate-200 p-3 bg-slate-50 max-h-44 overflow-y-auto space-y-2">
               {spatialReport.errors.map((err, i) => (
@@ -242,7 +395,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
           )}
         </aside>
 
-        {/* Center: Synchronized 3D Viewport or Scene JSON Preview */}
+        {/* Center: 3D Viewport with live Gizmo */}
         <div className="flex-1 min-w-0 h-full relative">
           {showJson ? (
             <div className="w-full h-full overflow-auto bg-[#0F172A] text-slate-100 p-6 font-mono text-xs leading-relaxed">
@@ -257,16 +410,30 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
               mode="editor"
               showControlsDock={false}
               cameraModeOverride={viewMode}
+              gizmoMode={gizmoMode}
+              snapEnabled={snapEnabled}
+              onDragStart={onPushHistorySnapshot}
+              onDragTransform={(id, patch) => onUpdateBooth(id, patch, true)}
+              customGlb={customGlb}
+              onGlbMeasured={setGlbMeasurement}
             />
+          )}
+
+          {!showJson && selectedBooth && gizmoMode !== 'select' && (
+            <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 bg-white/95 border border-slate-200 rounded-md text-[11px] text-slate-700 font-mono">
+              {gizmoMode === 'translate'
+                ? t('拖拽 XZ 轴移动展位 · G 移动 / R 旋转 / Ctrl+Z 撤销', 'Drag X/Z arrows to move · G Move / R Rotate / Ctrl+Z Undo')
+                : t('拖拽 Y 轴旋转环调整朝向 · 步进 15°', 'Drag Y ring to rotate · 15° snap')}
+            </div>
           )}
         </div>
 
-        {/* Right: Official Property Inspector */}
+        {/* Right: Official Property Inspector + GLB Preview */}
         <aside className="w-full sm:w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col overflow-y-auto">
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
             <div>
-              <h2 className="text-xs font-display font-semibold text-slate-900">官方属性检查器</h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">角色：Platform Administrator</p>
+              <h2 className="text-xs font-display font-semibold text-slate-900">{t('官方属性检查器', 'Property Inspector')}</h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">Platform Administrator</p>
             </div>
             {selectedBooth && (
               <button
@@ -274,7 +441,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                   onDeleteBooth(selectedBooth.id);
                   setSelectedId(null);
                 }}
-                aria-label="删除展位"
+                aria-label={t('删除展位', 'Delete Booth')}
                 className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
@@ -283,12 +450,14 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
           </div>
 
           {!selectedBooth ? (
-            <div className="p-6 text-xs text-slate-500 text-center">请选择左侧或画布中的展位以编辑空间属性。</div>
+            <div className="p-6 text-xs text-slate-500 text-center">
+              {t('请选择展位以编辑空间属性或预览 GLB 模型。', 'Select a booth to inspect transforms or preview a GLB model.')}
+            </div>
           ) : (
             <div className="p-4 space-y-5 text-xs">
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="font-semibold text-slate-900">展位编号与归属</label>
+                  <label className="font-semibold text-slate-900">{t('展位编号与归属', 'Code & Tenant')}</label>
                   <span className="font-mono text-slate-500">{selectedBooth.code}</span>
                 </div>
                 <input
@@ -298,7 +467,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                 />
                 <div className="grid grid-cols-2 gap-2 mt-2">
                   <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">租赁状态</label>
+                    <label className="block text-[11px] text-slate-500 mb-1">{t('租赁状态', 'Status')}</label>
                     <select
                       value={selectedBooth.status}
                       onChange={(e) => onUpdateBooth(selectedBooth.id, { status: e.target.value as AllocationStatus })}
@@ -310,7 +479,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">年租定价 (¥)</label>
+                    <label className="block text-[11px] text-slate-500 mb-1">{t('年租定价 (¥)', 'Annual Price')}</label>
                     <input
                       type="number"
                       step={500}
@@ -324,51 +493,47 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
 
               {/* Tier Preset */}
               <div className="pt-3 border-t border-slate-100">
-                <label className="block font-semibold text-slate-900 mb-2">官方展位等级（米制标准）</label>
+                <label className="block font-semibold text-slate-900 mb-2">{t('官方展位等级', 'Booth Tier')}</label>
                 <div className="grid grid-cols-5 gap-1 p-0.5 bg-slate-100 rounded-md">
-                  {(['S', 'M', 'L', 'XL', 'Custom'] as BoothTier[]).map((t) => (
+                  {(['S', 'M', 'L', 'XL', 'Custom'] as BoothTier[]).map((tr) => (
                     <button
-                      key={t}
-                      onClick={() => applyTier(t)}
+                      key={tr}
+                      onClick={() => applyTier(tr)}
                       className={`py-1.5 text-[11px] font-medium rounded transition-colors cursor-pointer ${
-                        selectedBooth.tier === t ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        selectedBooth.tier === tr ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      {t}
+                      {tr}
                     </button>
                   ))}
                 </div>
                 <div className="grid grid-cols-3 gap-2 mt-3">
                   <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">宽 X (m)</label>
+                    <label className="block text-[11px] text-slate-500 mb-1">X (m)</label>
                     <input
                       type="number"
                       min={2}
                       max={20}
                       step={0.5}
                       value={selectedBooth.width}
-                      onChange={(e) =>
-                        onUpdateBooth(selectedBooth.id, { tier: 'Custom', width: Number(e.target.value) })
-                      }
+                      onChange={(e) => onUpdateBooth(selectedBooth.id, { tier: 'Custom', width: Number(e.target.value) })}
                       className="w-full px-2 py-1.5 border border-slate-300 rounded-md font-mono tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">深 Z (m)</label>
+                    <label className="block text-[11px] text-slate-500 mb-1">Z (m)</label>
                     <input
                       type="number"
                       min={2}
                       max={20}
                       step={0.5}
                       value={selectedBooth.depth}
-                      onChange={(e) =>
-                        onUpdateBooth(selectedBooth.id, { tier: 'Custom', depth: Number(e.target.value) })
-                      }
+                      onChange={(e) => onUpdateBooth(selectedBooth.id, { tier: 'Custom', depth: Number(e.target.value) })}
                       className="w-full px-2 py-1.5 border border-slate-300 rounded-md font-mono tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">限高 Y (m)</label>
+                    <label className="block text-[11px] text-slate-500 mb-1">Y (m)</label>
                     <input
                       type="number"
                       min={2}
@@ -384,11 +549,10 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
 
               {/* Transform */}
               <div className="pt-3 border-t border-slate-100 space-y-3">
-                <label className="block font-semibold text-slate-900">世界空间变换（右手系 · 米）</label>
-
+                <label className="block font-semibold text-slate-900">{t('世界坐标与旋转', 'World Transform')}</label>
                 <div>
                   <div className="flex justify-between text-[11px] text-slate-600 mb-1 tabular-nums">
-                    <span>位置 X</span>
+                    <span>X</span>
                     <span className="font-mono">{selectedBooth.posX.toFixed(1)} m</span>
                   </div>
                   <input
@@ -401,10 +565,9 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     className="w-full accent-[#1D4ED8]"
                   />
                 </div>
-
                 <div>
                   <div className="flex justify-between text-[11px] text-slate-600 mb-1 tabular-nums">
-                    <span>位置 Z</span>
+                    <span>Z</span>
                     <span className="font-mono">{selectedBooth.posZ.toFixed(1)} m</span>
                   </div>
                   <input
@@ -417,10 +580,9 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     className="w-full accent-[#1D4ED8]"
                   />
                 </div>
-
                 <div>
                   <div className="flex justify-between text-[11px] text-slate-600 mb-1 tabular-nums">
-                    <span>朝向 Y 轴旋转</span>
+                    <span>{t('Y 轴旋转', 'Rotation Y')}</span>
                     <span className="font-mono">{selectedBooth.rotY}°</span>
                   </div>
                   <input
@@ -433,15 +595,107 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     className="w-full accent-[#1D4ED8]"
                   />
                 </div>
-
                 <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-md font-mono text-[11px] text-slate-600 tabular-nums">
                   quat: [{degToQuaternionY(selectedBooth.rotY).join(', ')}]
                 </div>
               </div>
 
+              {/* Local GLB/glTF Upload Preview & Box3 Bounds Check */}
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Box className="w-3.5 h-3.5 text-slate-500" />
+                    {t('本地 GLB / glTF 模型预览', 'Local GLB/glTF Preview')}
+                  </label>
+                  {customGlb && customGlb.boothId === selectedBooth.id && (
+                    <button
+                      onClick={handleClearGlb}
+                      className="text-slate-400 hover:text-red-600 cursor-pointer"
+                      title={t('移除预览模型', 'Clear preview')}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".glb,.gltf"
+                  onChange={handleGlbUpload}
+                  className="hidden"
+                />
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-dashed border-slate-300 hover:border-[#1D4ED8] hover:text-[#1D4ED8] rounded-md transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {t('选择 .glb / .gltf 加载至此展位', 'Load .glb / .gltf into Booth')}
+                </button>
+
+                {customGlb && customGlb.boothId === selectedBooth.id && (
+                  <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-md space-y-2">
+                    <div className="font-mono text-[11px] text-slate-800 truncate">{customGlb.fileName}</div>
+                    <div>
+                      <div className="flex justify-between text-[11px] text-slate-500 mb-0.5 tabular-nums">
+                        <span>{t('缩放倍率', 'Scale')}</span>
+                        <span className="font-mono">{customGlb.scale.toFixed(2)}×</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={4}
+                        step={0.05}
+                        value={customGlb.scale}
+                        onChange={(e) =>
+                          setCustomGlb((prev) => (prev ? { ...prev, scale: Number(e.target.value) } : null))
+                        }
+                        className="w-full accent-[#1D4ED8]"
+                      />
+                    </div>
+                    {glbMeasurement && (
+                      <div className="pt-1.5 border-t border-slate-200 text-[11px] space-y-1">
+                        {glbMeasurement.error ? (
+                          <p className="text-red-700">{glbMeasurement.error}</p>
+                        ) : (
+                          <>
+                            <div className="flex justify-between font-mono tabular-nums text-slate-700">
+                              <span>Box3 (m):</span>
+                              <span>
+                                {glbMeasurement.width}×{glbMeasurement.depth}×{glbMeasurement.height}
+                              </span>
+                            </div>
+                            <div className="flex justify-between font-mono tabular-nums text-slate-500">
+                              <span>Triangles:</span>
+                              <span>{glbMeasurement.triangles.toLocaleString()}</span>
+                            </div>
+                            <div
+                              className={`font-medium flex items-center gap-1 ${
+                                glbMeasurement.fitsBooth ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                            >
+                              {glbMeasurement.fitsBooth ? (
+                                <>
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  {t('PASS · 未超出展位包围盒', 'PASS · Fits within booth bounds')}
+                                </>
+                              ) : (
+                                <>
+                                  <AlertTriangle className="w-3.5 h-3.5" />
+                                  {t('FAIL · 模型尺寸超出展位净空', 'FAIL · Exceeds booth footprint')}
+                                </>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Permission Locks */}
               <div className="pt-3 border-t border-slate-100">
-                <label className="block font-semibold text-slate-900 mb-2">厂商权限锁（RBAC）</label>
+                <label className="block font-semibold text-slate-900 mb-2">{t('厂商权限锁 (RBAC)', 'Permission Locks')}</label>
                 <div className="space-y-1.5 text-[11px] font-mono text-slate-600 bg-slate-50 p-2.5 rounded-md border border-slate-200">
                   <div className="flex justify-between">
                     <span>canMove</span>
