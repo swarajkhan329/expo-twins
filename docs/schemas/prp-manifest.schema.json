@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.pureexpo.example/prp/1.0/manifest.schema.json",
+  "title": "PureExpo PRP Manifest V1.0",
+  "description": "Official Draft 2020-12 JSON Schema for PureExpo Resource Package (.prp) manifest.json files.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec",
+    "specVersion",
+    "packageId",
+    "name",
+    "version",
+    "type",
+    "publisher",
+    "compatibility",
+    "entry",
+    "license"
+  ],
+  "properties": {
+    "spec": { "const": "PRP" },
+    "specVersion": { "type": "string", "const": "1.0.0" },
+    "packageId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+([.-][a-z0-9]+)+$",
+      "maxLength": 180
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "type": {
+      "enum": [
+        "asset",
+        "booth",
+        "hall",
+        "environment",
+        "decoration",
+        "interaction",
+        "agent",
+        "media",
+        "navigation"
+      ]
+    },
+    "publisher": {
+      "type": "object",
+      "required": ["publisherId", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "publisherId": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "verified": { "type": "boolean" }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "required": ["pureExpo"],
+      "additionalProperties": false,
+      "properties": {
+        "pureExpo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "runtimes": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "object",
+          "required": ["unit", "width", "depth", "height"],
+          "additionalProperties": false,
+          "properties": {
+            "unit": { "const": "meter" },
+            "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 200 },
+            "depth": { "type": "number", "exclusiveMinimum": 0, "maximum": 200 },
+            "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 30 }
+          }
+        },
+        "performanceProfile": {
+          "enum": ["industrial-light", "industrial-medium", "industrial-heavy"]
+        },
+        "lodLevels": {
+          "type": "array",
+          "items": { "enum": ["LOD0", "LOD1", "LOD2"] },
+          "uniqueItems": true
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scene": { "$ref": "#/$defs/relativePath" },
+        "preview": { "$ref": "#/$defs/relativePath" },
+        "interactions": { "$ref": "#/$defs/relativePath" },
+        "agent": { "$ref": "#/$defs/relativePath" },
+        "documentation": { "$ref": "#/$defs/relativePath" }
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "format", "sha256", "sizeBytes"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "$ref": "#/$defs/relativePath" },
+          "format": { "enum": ["glb", "gltf", "ktx2", "png", "jpeg", "webp", "mp4", "hls", "json", "md"] },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 536870912 },
+          "triangles": { "type": "integer", "minimum": 0 },
+          "lod": { "enum": ["LOD0", "LOD1", "LOD2"] }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["packageId", "versionRange"],
+        "additionalProperties": false,
+        "properties": {
+          "packageId": { "type": "string", "pattern": "^[a-z0-9]+([.-][a-z0-9]+)+$" },
+          "versionRange": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "product.display",
+          "product.configure",
+          "video.play",
+          "video.call",
+          "agent.chat",
+          "agent.voice",
+          "navigation.anchor",
+          "navigation.route",
+          "booking.request",
+          "analytics.event"
+        ]
+      }
+    },
+    "license": {
+      "type": "object",
+      "required": ["type", "modifiable", "redistributable"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["free", "commercial", "enterprise", "custom"] },
+        "modifiable": { "type": "boolean" },
+        "redistributable": { "type": "boolean" },
+        "allowAiTraining": { "type": "boolean", "default": false },
+        "sourceProofRef": { "type": "string" }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "category": { "type": "string", "maxLength": 64 },
+        "tags": { "type": "array", "items": { "type": "string", "maxLength": 32 }, "maxItems": 16 },
+        "languages": { "type": "array", "items": { "type": "string", "maxLength": 16 } },
+        "description": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "extensions": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "relativePath": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*\\.\\.)(?!.*\\\\)[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+      "maxLength": 260
+    }
+  }
+}

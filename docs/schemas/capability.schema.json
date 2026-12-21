@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.pureexpo.example/capability/1.0/capability.schema.json",
+  "title": "PureExpo Runtime Capability Descriptor V1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "capabilityId",
+    "version",
+    "description",
+    "inputSchema",
+    "permissions",
+    "userConsent",
+    "audit"
+  ],
+  "properties": {
+    "capabilityId": {
+      "type": "string",
+      "pattern": "^[a-z]+\\.[a-z]+$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "inputSchema": { "type": "object" },
+    "outputSchema": { "type": "object" },
+    "permissions": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z]+:[a-z]+$" }
+    },
+    "riskLevel": { "enum": ["low", "medium", "high"] },
+    "userConsent": { "type": "boolean" },
+    "rateLimitPerMinute": { "type": "integer", "minimum": 1, "maximum": 10000 },
+    "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 30000 },
+    "audit": { "enum": ["minimal", "standard", "strict"] }
+  }
+}

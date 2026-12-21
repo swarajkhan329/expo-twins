@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "1.0.0",
+  "sceneId": "nexus-robot-booth-a101",
+  "coordinateSystem": {
+    "unit": "meter",
+    "handedness": "right",
+    "up": "+Y",
+    "forward": "+Z"
+  },
+  "bounds": {
+    "min": [-6.0, 0.0, -6.0],
+    "max": [6.0, 5.8, 6.0]
+  },
+  "nodes": [
+    {
+      "nodeId": "booth-root-a101",
+      "name": "Nexus Robotics XL Booth",
+      "type": "group",
+      "parentId": null,
+      "transform": {
+        "position": [-15.0, 0.0, -9.0],
+        "rotation": [0.0, 0.0, 0.0, 1.0],
+        "scale": [1.0, 1.0, 1.0]
+      },
+      "permissions": {
+        "owner": "tenant_nexus_robotics",
+        "canMove": false,
+        "canResize": false,
+        "canDecorate": true
+      },
+      "tags": ["booth", "tier-xl", "hall-a"]
+    },
+    {
+      "nodeId": "robot-nx-r50",
+      "name": "NX-R50 6-Axis Industrial Robot",
+      "type": "model",
+      "parentId": "booth-root-a101",
+      "transform": {
+        "position": [0.0, 0.16, -0.5],
+        "rotation": [0.0, 0.0, 0.0, 1.0],
+        "scale": [1.0, 1.0, 1.0]
+      },
+      "assetRef": "models/nx-r50-robot.glb",
+      "bounds": {
+        "min": [-2.2, 0.0, -2.2],
+        "max": [2.2, 3.8, 2.2]
+      },
+      "collider": { "shape": "box", "isTrigger": false },
+      "tags": ["industrial", "robot", "hero"],
+      "capabilityRefs": ["product.display", "product.configure"]
+    },
+    {
+      "nodeId": "entry-anchor",
+      "name": "Booth Main Entrance",
+      "type": "anchor",
+      "parentId": "booth-root-a101",
+      "transform": {
+        "position": [0.0, 0.0, 5.6],
+        "rotation": [0.0, 0.0, 0.0, 1.0],
+        "scale": [1.0, 1.0, 1.0]
+      },
+      "tags": ["navigation", "entrance"]
+    },
+    {
+      "nodeId": "agent-anchor",
+      "name": "AI Receptionist Stand Point",
+      "type": "anchor",
+      "parentId": "booth-root-a101",
+      "transform": {
+        "position": [3.6, 0.0, 3.8],
+        "rotation": [0.0, -0.3827, 0.0, 0.9239],
+        "scale": [1.0, 1.0, 1.0]
+      },
+      "tags": ["agent", "reception"],
+      "capabilityRefs": ["agent.chat", "agent.voice"]
+    },
+    {
+      "nodeId": "media-wall-main",
+      "name": "Primary LED Wall",
+      "type": "media",
+      "parentId": "booth-root-a101",
+      "transform": {
+        "position": [0.0, 2.4, -5.2],
+        "rotation": [0.0, 0.0, 0.0, 1.0],
+        "scale": [1.0, 1.0, 1.0]
+      },
+      "tags": ["media", "screen"],
+      "capabilityRefs": ["video.play", "video.call"]
+    }
+  ],
+  "anchors": [
+    { "anchorId": "entrance-main", "kind": "entrance", "nodeId": "entry-anchor" },
+    { "anchorId": "agent-main", "kind": "agent", "nodeId": "agent-anchor" },
+    { "anchorId": "media-main", "kind": "media", "nodeId": "media-wall-main" },
+    { "anchorId": "product-hero", "kind": "product", "nodeId": "robot-nx-r50" }
+  ],
+  "navigation": {
+    "aisleMinWidth": 4.0,
+    "waypoints": [
+      { "id": "wp_hall_a_atrium", "position": [0.0, 0.0, 0.0] },
+      { "id": "wp_a101_entry", "position": [-15.0, 0.0, -2.5] }
+    ]
+  }
+}

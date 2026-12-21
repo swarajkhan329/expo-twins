@@ -1,0 +1,6 @@
+{
+  "name": "PureExpo V1.0 — Industrial Digital Exhibition World",
+  "description": "System design documentation and interactive Web 3D prototype workbench for PureExpo V1.0: official spatial planning, World Editor, Exhibitor Portal & Agent Studio, PRP Open Ecosystem validator, Marketplace, and architecture specifications.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

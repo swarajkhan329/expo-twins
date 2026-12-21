@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.pureexpo.example/scene/1.0/scene.schema.json",
+  "title": "PureExpo Unified Scene Schema V1.0",
+  "description": "Engine-agnostic 3D scene representation consumed by Babylon.js, Three.js Prototype, and Unity3D adapters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "sceneId",
+    "coordinateSystem",
+    "bounds",
+    "nodes",
+    "anchors"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "sceneId": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "coordinateSystem": {
+      "type": "object",
+      "required": ["unit", "handedness", "up", "forward"],
+      "additionalProperties": false,
+      "properties": {
+        "unit": { "const": "meter" },
+        "handedness": { "const": "right" },
+        "up": { "const": "+Y" },
+        "forward": { "const": "+Z" }
+      }
+    },
+    "bounds": { "$ref": "#/$defs/aabb" },
+    "nodes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/sceneNode" }
+    },
+    "materials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["materialId", "name"],
+        "properties": {
+          "materialId": { "type": "string" },
+          "name": { "type": "string" },
+          "baseColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+          "metallic": { "type": "number", "minimum": 0, "maximum": 1 },
+          "roughness": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "anchors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["anchorId", "kind", "nodeId"],
+        "additionalProperties": false,
+        "properties": {
+          "anchorId": { "type": "string" },
+          "kind": { "enum": ["entrance", "agent", "media", "product", "navigation"] },
+          "nodeId": { "type": "string" }
+        }
+      }
+    },
+    "navigation": {
+      "type": "object",
+      "properties": {
+        "aisleMinWidth": { "type": "number", "minimum": 2.0 },
+        "waypoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "position"],
+            "properties": {
+              "id": { "type": "string" },
+              "position": { "$ref": "#/$defs/vec3" }
+            }
+          }
+        }
+      }
+    },
+    "extensions": { "type": "object" }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "quat": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "aabb": {
+      "type": "object",
+      "required": ["min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "min": { "$ref": "#/$defs/vec3" },
+        "max": { "$ref": "#/$defs/vec3" }
+      }
+    },
+    "sceneNode": {
+      "type": "object",
+      "required": ["nodeId", "name", "type", "parentId", "transform"],
+      "additionalProperties": false,
+      "properties": {
+        "nodeId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "type": { "enum": ["group", "model", "light", "camera", "volume", "media", "anchor"] },
+        "parentId": { "type": ["string", "null"] },
+        "transform": {
+          "type": "object",
+          "required": ["position", "rotation", "scale"],
+          "additionalProperties": false,
+          "properties": {
+            "position": { "$ref": "#/$defs/vec3" },
+            "rotation": { "$ref": "#/$defs/quat" },
+            "scale": { "$ref": "#/$defs/vec3" }
+          }
+        },
+        "assetRef": { "type": "string" },
+        "bounds": { "$ref": "#/$defs/aabb" },
+        "collider": {
+          "type": "object",
+          "properties": {
+            "shape": { "enum": ["box", "sphere", "capsule", "mesh"] },
+            "isTrigger": { "type": "boolean" }
+          }
+        },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "owner": { "type": "string" },
+            "canMove": { "type": "boolean" },
+            "canResize": { "type": "boolean" },
+            "canDecorate": { "type": "boolean" }
+          }
+        },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "capabilityRefs": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

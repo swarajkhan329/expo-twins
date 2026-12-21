@@ -1,0 +1,75 @@
+{
+  "spec": "PRP",
+  "specVersion": "1.0.0",
+  "packageId": "com.nexusrobotics.arm-booth",
+  "name": "Nexus 6-Axis Industrial Robot Booth",
+  "version": "1.2.0",
+  "type": "booth",
+  "publisher": {
+    "publisherId": "pub_nexus_001",
+    "name": "Nexus Robotics GmbH",
+    "verified": true
+  },
+  "compatibility": {
+    "pureExpo": ">=1.0.0 <2.0.0",
+    "runtimes": {
+      "babylon": ">=1.0.0 <2.0.0",
+      "unity": ">=2.0.0"
+    }
+  },
+  "requirements": {
+    "space": {
+      "unit": "meter",
+      "width": 12,
+      "depth": 12,
+      "height": 5.8
+    },
+    "performanceProfile": "industrial-medium",
+    "lodLevels": ["LOD0", "LOD1", "LOD2"]
+  },
+  "entry": {
+    "scene": "scene/scene.json",
+    "preview": "preview/thumbnail.webp",
+    "interactions": "interactions/interactions.json",
+    "agent": "agent/agent-config.json",
+    "documentation": "documentation/README.md"
+  },
+  "assets": [
+    {
+      "path": "models/nx-r50-robot.glb",
+      "format": "glb",
+      "sha256": "9a0364b9e99bb480dd25e1f0284c8555b0d6f20e1b85c9461a96859b6d3f1244",
+      "sizeBytes": 4820412,
+      "triangles": 46200,
+      "lod": "LOD0"
+    },
+    {
+      "path": "scene/scene.json",
+      "format": "json",
+      "sha256": "a4f12c9b33e02d11457d294a62f8c7098b11e40281ab43df98b07d24f50192b1",
+      "sizeBytes": 3180
+    }
+  ],
+  "capabilities": [
+    "product.display",
+    "product.configure",
+    "video.call",
+    "agent.chat",
+    "navigation.anchor",
+    "booking.request",
+    "analytics.event"
+  ],
+  "license": {
+    "type": "commercial",
+    "modifiable": false,
+    "redistributable": false,
+    "allowAiTraining": false,
+    "sourceProofRef": "cert_ip_2026_00192"
+  },
+  "metadata": {
+    "category": "Industrial Robotics",
+    "tags": ["6-axis", "automation", "welding", "handling"],
+    "languages": ["zh-CN", "en-US"],
+    "description": "XL 12m × 12m certified industrial robotics booth featuring NX-R50 6-axis articulated robot arm, safety fencing, gantry display, and AI reception anchor."
+  }
+}

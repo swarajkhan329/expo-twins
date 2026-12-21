@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1.0.0",
+  "interactions": [
+    {
+      "interactionId": "robot-demo-click",
+      "trigger": {
+        "event": "pointer.click",
+        "targetNodeId": "robot-nx-r50"
+      },
+      "constraints": {
+        "maxSteps": 8,
+        "timeoutMs": 500,
+        "allowLoops": false
+      },
+      "steps": [
+        {
+          "action": "scene.camera.focus",
+          "input": { "nodeId": "robot-nx-r50", "durationMs": 450 }
+        },
+        {
+          "action": "scene.animation.play",
+          "input": { "nodeId": "robot-nx-r50", "animationId": "pick_and_place_cycle" }
+        },
+        {
+          "action": "ui.panel.open",
+          "input": { "panelId": "booth-inspector", "tab": "overview" }
+        },
+        {
+          "action": "capability.invoke",
+          "input": {
+            "capabilityId": "analytics.event",
+            "payload": { "event": "equipment_inspected", "sku": "NX-R50" }
+          }
+        }
+      ]
+    },
+    {
+      "interactionId": "agent-greeting-click",
+      "trigger": {
+        "event": "pointer.click",
+        "targetNodeId": "agent-anchor"
+      },
+      "steps": [
+        {
+          "action": "ui.panel.open",
+          "input": { "panelId": "booth-inspector", "tab": "agent" }
+        }
+      ]
+    }
+  ]
+}
