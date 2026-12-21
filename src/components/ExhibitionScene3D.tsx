@@ -17,10 +17,12 @@ import {
   createConcreteWallPBRSet,
   createContactShadowTexture,
   createDarkMarblePBRSet,
+  createForLeaseStandTexture,
   createHallFloorPBRSet,
   createHallWallLogoTexture,
   createHazardTapeTexture,
   createPillarWayfindingTexture,
+  createPlaceholderFloorTexture,
   createPowderCoatBump,
   createScreenTexture,
   createSkylightTexture,
@@ -186,6 +188,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       aisleNS: THREE.CanvasTexture;
       hazardTape: THREE.CanvasTexture;
       skylight: THREE.CanvasTexture;
+      placeholderAvailFloor: THREE.CanvasTexture;
+      placeholderResvFloor: THREE.CanvasTexture;
     };
     equipmentPbr: EquipmentPBRAssets;
   } | null>(null);
@@ -283,22 +287,22 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xeef2f6);
-    scene.fog = new THREE.Fog(0xeef2f6, 52, 130);
+    scene.fog = new THREE.Fog(0xeef2f6, 85, 220);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.2, 220);
-    camera.position.set(0, 26, 40);
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 320);
+    camera.position.set(0, 40, 66);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftGl;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    controls.maxPolarAngle = Math.PI / 2 - 0.04;
     controls.minDistance = 8;
-    controls.maxDistance = 88;
-    controls.target.set(0, 1.5, -2);
+    controls.maxDistance = 145;
+    controls.target.set(0, 2.0, -2);
     controls.update();
 
     // Real TransformControls drag gizmo for World Editor
@@ -322,10 +326,13 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       const obj = transformControls.object;
       if (!obj || !obj.userData?.boothId) return;
       const boothId = String(obj.userData.boothId);
-      // Enforce grounded Y=0 and upright rotation
+      // Enforce grounded Y=0 and clamp to active hall footprint
+      const activeSpec = HALL_SPECS[activeHallRef.current];
+      const maxDragX = activeSpec.width / 2 - 2;
+      const maxDragZ = activeSpec.depth / 2 - 2;
       obj.position.y = 0;
-      const posX = Math.max(-28, Math.min(28, Number(obj.position.x.toFixed(1))));
-      const posZ = Math.max(-20, Math.min(20, Number(obj.position.z.toFixed(1))));
+      const posX = Math.max(-maxDragX, Math.min(maxDragX, Number(obj.position.x.toFixed(1))));
+      const posZ = Math.max(-maxDragZ, Math.min(maxDragZ, Number(obj.position.z.toFixed(1))));
       obj.position.x = posX;
       obj.position.z = posZ;
 
@@ -342,31 +349,31 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.55);
-    keyLight.position.set(28, 36, 26);
+    keyLight.position.set(42, 56, 40);
     if (!isSoftGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(2048, 2048);
-      keyLight.shadow.camera.left = -38;
-      keyLight.shadow.camera.right = 38;
-      keyLight.shadow.camera.top = 32;
-      keyLight.shadow.camera.bottom = -32;
+      keyLight.shadow.camera.left = -60;
+      keyLight.shadow.camera.right = 60;
+      keyLight.shadow.camera.top = 48;
+      keyLight.shadow.camera.bottom = -48;
       keyLight.shadow.camera.near = 2;
-      keyLight.shadow.camera.far = 110;
+      keyLight.shadow.camera.far = 180;
       keyLight.shadow.bias = -0.0005;
       keyLight.shadow.normalBias = 0.03;
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.72);
-    rimLight.position.set(-28, 18, -28);
+    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.78);
+    rimLight.position.set(-40, 26, -38);
     scene.add(rimLight);
 
     // Subtle interior atrium fill lights for metallic specular sparkle (no shadows)
-    const atriumFill1 = new THREE.PointLight(0xfff7ed, 18, 42, 1.4);
-    atriumFill1.position.set(-12, 6.2, 4);
+    const atriumFill1 = new THREE.PointLight(0xfff7ed, 28, 70, 1.3);
+    atriumFill1.position.set(-18, 10.5, 6);
     scene.add(atriumFill1);
-    const atriumFill2 = new THREE.PointLight(0xe0f2fe, 18, 42, 1.4);
-    atriumFill2.position.set(12, 6.2, -4);
+    const atriumFill2 = new THREE.PointLight(0xe0f2fe, 28, 70, 1.3);
+    atriumFill2.position.set(18, 10.5, -6);
     scene.add(atriumFill2);
 
     const hallEnvGroup = new THREE.Group();
@@ -386,16 +393,21 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
 
     // Generate paired PBR texture sets once and share across hall & booths
     const floor = createHallFloorPBRSet(maxAniso);
+    floor.map.repeat.set(16, 12);
+    floor.roughnessMap.repeat.set(16, 12);
+    floor.bumpMap.repeat.set(16, 12);
     const concrete = createConcreteWallPBRSet(maxAniso);
-    const slat = createAcousticSlatPBRSet(maxAniso, 10, 1);
+    const slat = createAcousticSlatPBRSet(maxAniso, 14, 1);
     const brushedMetal = createBrushedMetalPBRSet(maxAniso);
     const carpet = createBoothCarpetPBRSet(maxAniso);
     const marble = createDarkMarblePBRSet(maxAniso);
     const powderCoatBump = createPowderCoatBump(maxAniso);
-    const aisleEW = createAisleCarpetTexture(maxAniso, 10);
-    const aisleNS = createAisleCarpetTexture(maxAniso, 8);
+    const aisleEW = createAisleCarpetTexture(maxAniso, 16);
+    const aisleNS = createAisleCarpetTexture(maxAniso, 12);
     const hazardTape = createHazardTapeTexture(maxAniso, 6);
     const skylight = createSkylightTexture(maxAniso);
+    const placeholderAvailFloor = createPlaceholderFloorTexture('Available', maxAniso);
+    const placeholderResvFloor = createPlaceholderFloorTexture('Reserved', maxAniso);
 
     const pbr = {
       floor,
@@ -409,6 +421,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       aisleNS,
       hazardTape,
       skylight,
+      placeholderAvailFloor,
+      placeholderResvFloor,
     };
 
     const equipmentPbr: EquipmentPBRAssets = {
@@ -638,10 +652,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           });
         }
 
-        // Architectural cutaway: show full roof trusses & skylights when inside/under ceiling height
+        // Architectural cutaway: show full barrel-vault roof trusses & skylights inside/under crown height
         refs.ceilingGroup.visible =
           cameraPresetRef.current === 'walk' ||
-          camera.position.y < HALL_SPECS[activeHallRef.current].height + 0.4;
+          camera.position.y < HALL_SPECS[activeHallRef.current].crownHeight - 0.5;
 
         const runAnim = animRunningRef.current;
         for (const item of refs.rigs) {
@@ -687,6 +701,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       aisleNS.dispose();
       hazardTape.dispose();
       skylight.dispose();
+      placeholderAvailFloor.dispose();
+      placeholderResvFloor.dispose();
       renderer.dispose();
       sceneRefs.current = null;
     };
@@ -708,7 +724,40 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const hw = hall.width;
     const hd = hall.depth;
     const hh = hall.height;
+    const ch = hall.crownHeight;
+    const rise = ch - hh;
+    const archY = (x: number) => hh + rise * (1 - Math.pow(x / (hw / 2), 2));
     const hallCode = activeHall === 'hall-a' ? 'A' : 'B';
+
+    // Helper: build downward-facing curved vault strip along Z (FrontSide normal points -Y into hall)
+    const buildVaultStripGeometry = (xStart: number, xEnd: number, zStart: number, zEnd: number, segs: number, yOffset = 0) => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const tSeg = i / segs;
+        const x = xStart + (xEnd - xStart) * tSeg;
+        const y = archY(x) + yOffset;
+        positions.push(x, y, zStart);
+        uvs.push(tSeg, 0);
+        positions.push(x, y, zEnd);
+        uvs.push(tSeg, 1);
+      }
+      for (let i = 0; i < segs; i++) {
+        const v0 = i * 2;
+        const v1 = v0 + 2;
+        const v2 = v0 + 1;
+        const v3 = v0 + 3;
+        // Cross product (v1 - v0) × (v2 - v0) has negative Y -> faces inward/downward
+        indices.push(v0, v1, v2, v1, v3, v2);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
 
     // Polished terrazzo / epoxy hall floor (roughnessMap drives matte grout vs glossy slab)
     const floorMesh = new THREE.Mesh(
@@ -727,7 +776,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     hallEnvGroup.add(floorMesh);
 
     const apron = new THREE.Mesh(
-      new THREE.PlaneGeometry(180, 160),
+      new THREE.PlaneGeometry(280, 240),
       new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.94, metalness: 0.0 })
     );
     apron.rotation.x = -Math.PI / 2;
@@ -768,8 +817,8 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     const clerestoryMat = new THREE.MeshStandardMaterial({
       color: 0xdbeafe,
       emissive: 0xe0f2fe,
-      emissiveIntensity: 0.35,
-      roughness: 0.22,
+      emissiveIntensity: 0.42,
+      roughness: 0.2,
       metalness: 0.1,
     });
     const marbleMat = new THREE.MeshStandardMaterial({
@@ -781,36 +830,68 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       metalness: 0.18,
     });
 
-    // Back wall (board-formed concrete + dark dado + framed backlit signage + soffit bar)
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, 0.5), concreteMat);
-    backWall.position.set(0, hh / 2, -hd / 2 - 0.25);
+    // Arched back gable wall (closes cleanly to 15m barrel vault crown)
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-hw / 2, 0);
+    gableShape.lineTo(hw / 2, 0);
+    gableShape.lineTo(hw / 2, hh);
+    const gableSegs = 32;
+    for (let i = gableSegs - 1; i >= 0; i--) {
+      const gx = -hw / 2 + (hw * i) / gableSegs;
+      gableShape.lineTo(gx, archY(gx));
+    }
+    gableShape.closePath();
+
+    const gableGeo = new THREE.ShapeGeometry(gableShape);
+    const gPos = gableGeo.attributes.position;
+    const gUv = gableGeo.attributes.uv;
+    for (let i = 0; i < gPos.count; i++) {
+      gUv.setXY(i, (gPos.getX(i) + hw / 2) / 14, gPos.getY(i) / 10);
+    }
+    gUv.needsUpdate = true;
+
+    const backWall = new THREE.Mesh(gableGeo, concreteMat);
+    backWall.position.set(0, 0, -hd / 2);
     backWall.receiveShadow = true;
     hallEnvGroup.add(backWall);
 
-    const backDado = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.6, 0.12), dadoMat);
-    backDado.position.set(0, 0.3, -hd / 2 + 0.05);
+    // Subtle exterior shell backing behind gable wall so no thin edges show
+    const backWallBacking = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, 0.5), concreteMat);
+    backWallBacking.position.set(0, hh / 2, -hd / 2 - 0.3);
+    hallEnvGroup.add(backWallBacking);
+
+    const backDado = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.75, 0.14), dadoMat);
+    backDado.position.set(0, 0.375, -hd / 2 + 0.06);
     hallEnvGroup.add(backDado);
 
-    const logoFrame = new THREE.Mesh(new THREE.BoxGeometry(24.5, 6.45, 0.16), brushedSteelMat);
-    logoFrame.position.set(0, 4.4, -hd / 2 + 0.06);
+    const logoFrame = new THREE.Mesh(new THREE.BoxGeometry(28.6, 7.5, 0.18), brushedSteelMat);
+    logoFrame.position.set(0, 5.6, -hd / 2 + 0.08);
     hallEnvGroup.add(logoFrame);
 
     const logoTex = createHallWallLogoTexture(hall.name, hall.subtitle, maxAniso);
     const logoBoard = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 6),
+      new THREE.PlaneGeometry(28, 7),
       new THREE.MeshStandardMaterial({
         map: logoTex,
         emissiveMap: logoTex,
         emissive: 0xffffff,
-        emissiveIntensity: 0.18,
-        roughness: 0.42,
+        emissiveIntensity: 0.2,
+        roughness: 0.4,
         metalness: 0.08,
       })
     );
-    logoBoard.position.set(0, 4.4, -hd / 2 + 0.15);
+    logoBoard.position.set(0, 5.6, -hd / 2 + 0.19);
     hallEnvGroup.add(logoBoard);
 
-    // Side walls (concrete base + warm acoustic slatted oak panel + upper clerestory daylight ribbon)
+    // Arched transom accent lights on back gable above logo
+    for (const ax of [-22, 0, 22]) {
+      const archWinH = Math.max(0.9, archY(ax) - 10.6);
+      const transom = new THREE.Mesh(new THREE.PlaneGeometry(16, archWinH), clerestoryMat);
+      transom.position.set(ax, 10.2 + archWinH / 2, -hd / 2 + 0.05);
+      hallEnvGroup.add(transom);
+    }
+
+    // Side walls (10m tall: concrete base + acoustic slatted oak + upper clerestory daylight ribbon)
     const buildSideWall = (side: -1 | 1) => {
       const wx = side * (hw / 2 + 0.25);
       const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, hh, hd), concreteMat);
@@ -818,35 +899,35 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       base.receiveShadow = true;
       hallEnvGroup.add(base);
 
-      const dado = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.6, hd), dadoMat);
-      dado.position.set(side * (hw / 2 - 0.04), 0.3, 0);
+      const dado = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.7, hd), dadoMat);
+      dado.position.set(side * (hw / 2 - 0.04), 0.35, 0);
       hallEnvGroup.add(dado);
 
-      const slatPanel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.8, hd - 2), slatMat);
-      slatPanel.position.set(side * (hw / 2 - 0.04), 2.8, 0);
+      const slatPanel = new THREE.Mesh(new THREE.BoxGeometry(0.14, 6.2, hd - 2), slatMat);
+      slatPanel.position.set(side * (hw / 2 - 0.04), 3.7, 0);
       slatPanel.receiveShadow = true;
       hallEnvGroup.add(slatPanel);
 
-      const clerestory = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.85, hd - 2), clerestoryMat);
-      clerestory.position.set(side * (hw / 2 - 0.04), 6.1, 0);
+      const clerestory = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.0, hd - 2), clerestoryMat);
+      clerestory.position.set(side * (hw / 2 - 0.04), 8.4, 0);
       hallEnvGroup.add(clerestory);
 
-      // Perimeter eave beam along top of wall (always visible in overview too)
-      const eave = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, hd), brushedSteelMat);
-      eave.position.set(side * (hw / 2 - 0.18), hh - 0.22, 0);
+      // Perimeter steel eave beam at top of 10m side wall (vault arch spring line)
+      const eave = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.52, hd), brushedSteelMat);
+      eave.position.set(side * (hw / 2 - 0.24), hh - 0.24, 0);
       hallEnvGroup.add(eave);
 
-      // Vertical mullions & columns with wayfinding signage
+      // Structural steel columns every 12m along Z with zone wayfinding signage
       let idx = 1;
-      for (let z = -hd / 2 + 6; z <= hd / 2 - 6; z += 11) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.48, hh, 0.48), brushedSteelMat);
-        col.position.set(side * (hw / 2 - 0.28), hh / 2, z);
+      for (let z = -hd / 2 + 6; z <= hd / 2 - 6; z += 12) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.62, hh, 0.62), brushedSteelMat);
+        col.position.set(side * (hw / 2 - 0.34), hh / 2, z);
         col.castShadow = true;
         col.receiveShadow = true;
         hallEnvGroup.add(col);
 
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.65, 0.76), concreteMat);
-        plinth.position.set(side * (hw / 2 - 0.28), 0.325, z);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.75, 0.95), concreteMat);
+        plinth.position.set(side * (hw / 2 - 0.34), 0.375, z);
         hallEnvGroup.add(plinth);
 
         const signTex = createPillarWayfindingTexture(
@@ -855,10 +936,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           maxAniso
         );
         const plaque = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.42, 0.64),
+          new THREE.PlaneGeometry(0.52, 0.78),
           new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.35, metalness: 0.1 })
         );
-        plaque.position.set(side * (hw / 2 - 0.53), 2.55, z);
+        plaque.position.set(side * (hw / 2 - 0.67), 3.1, z);
         plaque.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
         hallEnvGroup.add(plaque);
         idx++;
@@ -867,20 +948,21 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     buildSideWall(-1);
     buildSideWall(1);
 
-    // Back wall structural steel columns with concrete plinths
-    for (let x = -hw / 2; x <= hw / 2; x += 12) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.48, hh, 0.48), brushedSteelMat);
-      col.position.set(x, hh / 2, -hd / 2 + 0.24);
+    // Back wall structural steel columns rising cleanly into the vault arch
+    for (let x = -hw / 2; x <= hw / 2; x += 12.5) {
+      const colH = archY(x);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.56, colH, 0.56), brushedSteelMat);
+      col.position.set(x, colH / 2, -hd / 2 + 0.28);
       col.castShadow = true;
       col.receiveShadow = true;
       hallEnvGroup.add(col);
 
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.65, 0.76), concreteMat);
-      plinth.position.set(x, 0.325, -hd / 2 + 0.24);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.72, 0.88), concreteMat);
+      plinth.position.set(x, 0.36, -hd / 2 + 0.28);
       hallEnvGroup.add(plinth);
     }
 
-    // Trade-show woven charcoal main aisle carpet runners (always subtly realistic)
+    // Trade-show woven charcoal main aisle carpet runners
     const runnerMatEW = new THREE.MeshStandardMaterial({
       map: pbr.aisleEW,
       roughness: 0.9,
@@ -889,9 +971,9 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    const runnerEW = new THREE.Mesh(new THREE.PlaneGeometry(hw - 3, 3.8), runnerMatEW);
+    const runnerEW = new THREE.Mesh(new THREE.PlaneGeometry(hw - 4, 5.2), runnerMatEW);
     runnerEW.rotation.x = -Math.PI / 2;
-    runnerEW.position.set(0, 0.014, 1.0);
+    runnerEW.position.set(0, 0.014, 0);
     runnerEW.receiveShadow = true;
     hallEnvGroup.add(runnerEW);
 
@@ -903,41 +985,59 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    const runnerNS = new THREE.Mesh(new THREE.PlaneGeometry(hd - 3, 4.0), runnerMatNS);
+    const runnerNS = new THREE.Mesh(new THREE.PlaneGeometry(hd - 4, 5.2), runnerMatNS);
     runnerNS.rotation.x = -Math.PI / 2;
     runnerNS.rotation.z = Math.PI / 2;
     runnerNS.position.set(0, 0.016, 0);
     runnerNS.receiveShadow = true;
     hallEnvGroup.add(runnerNS);
 
+    // Secondary west & east longitudinal aisle carpet strips separating flagship islands from side rows
+    for (const sx of [-22, 22]) {
+      const subRunner = new THREE.Mesh(new THREE.PlaneGeometry(hd - 14, 3.0), runnerMatNS);
+      subRunner.rotation.x = -Math.PI / 2;
+      subRunner.rotation.z = Math.PI / 2;
+      subRunner.position.set(sx, 0.013, 0);
+      subRunner.receiveShadow = true;
+      hallEnvGroup.add(subRunner);
+    }
+
     // Optional green aisle safety overlay in editor mode
     if (showAisles) {
       const aisleMat = new THREE.MeshBasicMaterial({
         color: 0x10b981,
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.15,
         polygonOffset: true,
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3,
       });
-      const ew = new THREE.Mesh(new THREE.PlaneGeometry(hw - 2, 4.2), aisleMat);
+      const ew = new THREE.Mesh(new THREE.PlaneGeometry(hw - 2, 5.6), aisleMat);
       ew.rotation.x = -Math.PI / 2;
-      ew.position.set(0, 0.028, 1.0);
+      ew.position.set(0, 0.028, 0);
       hallEnvGroup.add(ew);
 
-      const ns = new THREE.Mesh(new THREE.PlaneGeometry(4.4, hd - 2), aisleMat);
+      const ns = new THREE.Mesh(new THREE.PlaneGeometry(5.6, hd - 2), aisleMat);
       ns.rotation.x = -Math.PI / 2;
       ns.position.set(0, 0.028, 0);
       hallEnvGroup.add(ns);
+
+      for (const sx of [-22, 22]) {
+        const subAisle = new THREE.Mesh(new THREE.PlaneGeometry(3.5, hd - 14), aisleMat);
+        subAisle.rotation.x = -Math.PI / 2;
+        subAisle.position.set(sx, 0.026, 0);
+        hallEnvGroup.add(subAisle);
+      }
     }
 
-    // Atrium Reception Desk (veined dark marble top + ribbed oak front + glowing toe-kick)
-    const deskBase = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.14, 1.7), dadoMat);
-    deskBase.position.set(0, 0.07, 17.5);
+    // Atrium Reception Desk at south entrance (clear of south standard rows)
+    const deskZ = 29.5;
+    const deskBase = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.14, 1.9), dadoMat);
+    deskBase.position.set(0, 0.07, deskZ);
     hallEnvGroup.add(deskBase);
 
     const toeGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(6.4, 0.05, 1.74),
+      new THREE.BoxGeometry(8.0, 0.05, 1.94),
       new THREE.MeshStandardMaterial({
         color: 0xfef3c7,
         emissive: 0xfde68a,
@@ -945,48 +1045,48 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         roughness: 0.3,
       })
     );
-    toeGlow.position.set(0, 0.15, 17.5);
+    toeGlow.position.set(0, 0.15, deskZ);
     hallEnvGroup.add(toeGlow);
 
-    const deskBody = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.88, 1.56), slatMat);
-    deskBody.position.set(0, 0.6, 17.5);
+    const deskBody = new THREE.Mesh(new THREE.BoxGeometry(7.9, 0.9, 1.72), slatMat);
+    deskBody.position.set(0, 0.61, deskZ);
     deskBody.castShadow = true;
     deskBody.receiveShadow = true;
     hallEnvGroup.add(deskBody);
 
-    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(6.9, 0.12, 1.98), marbleMat);
-    deskTop.position.set(0, 1.08, 17.5);
+    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.12, 2.15), marbleMat);
+    deskTop.position.set(0, 1.1, deskZ);
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
     hallEnvGroup.add(deskTop);
 
     // Architectural concrete indoor planters with multi-tiered foliage
     const buildPlanter = (px: number, pz: number) => {
-      const pot = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.62, 1.5), concreteMat);
-      pot.position.set(px, 0.31, pz);
+      const pot = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.68, 1.7), concreteMat);
+      pot.position.set(px, 0.34, pz);
       pot.castShadow = true;
       pot.receiveShadow = true;
       hallEnvGroup.add(pot);
 
       const soil = new THREE.Mesh(
-        new THREE.BoxGeometry(1.32, 0.06, 1.32),
+        new THREE.BoxGeometry(1.48, 0.06, 1.48),
         new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.95 })
       );
-      soil.position.set(px, 0.61, pz);
+      soil.position.set(px, 0.67, pz);
       hallEnvGroup.add(soil);
 
       const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.06, 0.09, 0.85, 8),
+        new THREE.CylinderGeometry(0.07, 0.1, 1.0, 8),
         new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.92 })
       );
-      trunk.position.set(px, 1.02, pz);
+      trunk.position.set(px, 1.14, pz);
       hallEnvGroup.add(trunk);
 
       const leafSpecs: Array<[number, number, number, number, number]> = [
-        [0, 1.55, 0, 0.56, 0x2f6f4e],
-        [-0.3, 1.38, 0.25, 0.4, 0x3b7a57],
-        [0.28, 1.42, -0.22, 0.42, 0x285e42],
-        [0.12, 1.85, 0.1, 0.36, 0x438760],
+        [0, 1.82, 0, 0.68, 0x2f6f4e],
+        [-0.36, 1.58, 0.28, 0.48, 0x3b7a57],
+        [0.34, 1.64, -0.24, 0.5, 0x285e42],
+        [0.14, 2.16, 0.12, 0.42, 0x438760],
       ];
       for (const [ox, oy, oz, rad, col] of leafSpecs) {
         const crown = new THREE.Mesh(
@@ -998,87 +1098,120 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         hallEnvGroup.add(crown);
       }
     };
-    buildPlanter(-5.2, 17.5);
-    buildPlanter(5.2, 17.5);
-    buildPlanter(-hw / 2 + 2.4, -hd / 2 + 2.4);
-    buildPlanter(hw / 2 - 2.4, -hd / 2 + 2.4);
+    buildPlanter(-6.5, deskZ);
+    buildPlanter(6.5, deskZ);
+    buildPlanter(-hw / 2 + 3.0, -hd / 2 + 3.0);
+    buildPlanter(hw / 2 - 3.0, -hd / 2 + 3.0);
 
-    // Waiting benches with warm oak slats & dark steel legs
-    for (const bx of [-4.4, 4.4]) {
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.1, 0.78), slatMat);
-      seat.position.set(bx, 0.45, 2.5);
+    // Waiting benches along south atrium apron
+    for (const bx of [-11.5, 11.5]) {
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.11, 0.85), slatMat);
+      seat.position.set(bx, 0.46, deskZ);
       seat.castShadow = true;
       seat.receiveShadow = true;
       hallEnvGroup.add(seat);
-      for (const lx of [-1.1, 1.1]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 0.68), brushedSteelMat);
-        leg.position.set(bx + lx, 0.21, 2.5);
+      for (const lx of [-1.25, 1.25]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 0.72), brushedSteelMat);
+        leg.position.set(bx + lx, 0.21, deskZ);
         leg.castShadow = true;
         hallEnvGroup.add(leg);
       }
     }
 
-    // Cutaway Overhead Roof Structure: Steel Trusses, Linear LEDs, Daylight Skylights
+    // Monumental Barrel-Vault Arched Roof Structure (10m side eave -> 15m central crown)
     const ledMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xf8fafc,
-      emissiveIntensity: 1.25,
-      roughness: 0.2,
+      emissiveIntensity: 1.35,
+      roughness: 0.18,
     });
     const skylightMat = new THREE.MeshStandardMaterial({
       map: pbr.skylight,
       emissiveMap: pbr.skylight,
       emissive: 0xe0f2fe,
-      emissiveIntensity: 0.55,
-      roughness: 0.35,
+      emissiveIntensity: 0.62,
+      roughness: 0.3,
       side: THREE.FrontSide,
     });
     const roofDeckMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
-      roughness: 0.85,
-      metalness: 0.35,
+      roughness: 0.84,
+      metalness: 0.38,
       side: THREE.FrontSide,
     });
 
-    for (let z = -hd / 2 + 4; z <= hd / 2 - 4; z += 11) {
-      // Bottom & top steel truss chords spanning X
-      const bottomChord = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.18, 0.22), brushedSteelMat);
-      bottomChord.position.set(0, hh - 0.85, z);
-      ceilingGroup.add(bottomChord);
+    // Helper: curved steel chord segment bar connecting arch points
+    const addArchChord = (z: number, yOffset: number, radiusX: number, radiusY: number, segs = 22) => {
+      for (let i = 0; i < segs; i++) {
+        const x1 = -hw / 2 + (hw * i) / segs;
+        const x2 = -hw / 2 + (hw * (i + 1)) / segs;
+        const y1 = archY(x1) + yOffset;
+        const y2 = archY(x2) + yOffset;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(len + 0.08, radiusY, radiusX), brushedSteelMat);
+        seg.position.set((x1 + x2) / 2, (y1 + y2) / 2, z);
+        seg.rotation.z = Math.atan2(dy, dx);
+        ceilingGroup.add(seg);
+      }
+    };
 
-      const topChord = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.18, 0.22), brushedSteelMat);
-      topChord.position.set(0, hh + 0.05, z);
-      ceilingGroup.add(topChord);
+    // Main arched steel truss ribs every 12m along Z (from back wall to south entrance)
+    const trussZPositions: number[] = [];
+    for (let z = -hd / 2 + 6; z <= hd / 2 - 6; z += 12) trussZPositions.push(z);
+    for (const z of trussZPositions) {
+      addArchChord(z, 0.0, 0.34, 0.24, 24);
+      addArchChord(z, -1.05, 0.28, 0.2, 24);
 
-      // Vertical truss web struts
-      for (let x = -hw / 2 + 3; x <= hw / 2 - 3; x += 6) {
-        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.12), brushedSteelMat);
-        strut.position.set(x, hh - 0.4, z);
+      // Vertical web struts between upper & lower arch chords
+      for (let x = -hw / 2 + 4; x <= hw / 2 - 4; x += 6) {
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 0.14), brushedSteelMat);
+        strut.position.set(x, archY(x) - 0.525, z);
         ceilingGroup.add(strut);
       }
 
-      // Suspended linear LED fixture bar under every truss
-      const ledHousing = new THREE.Mesh(new THREE.BoxGeometry(hw - 10, 0.09, 0.26), dadoMat);
-      ledHousing.position.set(0, hh - 1.12, z);
-      ceilingGroup.add(ledHousing);
-      const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(hw - 10.2, 0.05, 0.18), ledMat);
-      ledStrip.position.set(0, hh - 1.16, z);
-      ceilingGroup.add(ledStrip);
+      // Suspended arched linear LED chandelier bar following vault curve
+      for (let i = 1; i < 19; i++) {
+        const x1 = -hw / 2 + (hw * i) / 20;
+        const x2 = -hw / 2 + (hw * (i + 1)) / 20;
+        const y1 = archY(x1) - 1.38;
+        const y2 = archY(x2) - 1.38;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        const ledBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.09, 0.22), ledMat);
+        ledBar.position.set((x1 + x2) / 2, (y1 + y2) / 2, z);
+        ledBar.rotation.z = Math.atan2(dy, dx);
+        ceilingGroup.add(ledBar);
+      }
     }
 
-    // Skylight diffuser bays facing downward (-Y)
-    for (let bz = -hd / 2 + 9.5; bz <= hd / 2 - 9.5; bz += 11) {
-      const bay = new THREE.Mesh(new THREE.PlaneGeometry(hw - 12, 4.6), skylightMat);
-      bay.rotation.x = Math.PI / 2;
-      bay.position.set(0, hh + 0.18, bz);
-      ceilingGroup.add(bay);
+    // Longitudinal steel purlins running along full 72m depth
+    for (const px of [-36, -18, 0, 18, 36]) {
+      const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, hd), brushedSteelMat);
+      purlin.position.set(px, archY(px) - 0.12, 0);
+      ceilingGroup.add(purlin);
     }
 
-    // Solid dark ceiling surround facing downward (-Y)
-    const ceilingDeck = new THREE.Mesh(new THREE.PlaneGeometry(hw, hd), roofDeckMat);
-    ceilingDeck.rotation.x = Math.PI / 2;
-    ceilingDeck.position.set(0, hh + 0.26, 0);
-    ceilingGroup.add(ceilingDeck);
+    // Curved ceiling roof deck shell facing downward (-Y) with bright central vaulted skylight bays
+    const fullSideWest = new THREE.Mesh(buildVaultStripGeometry(-hw / 2, -22, -hd / 2, hd / 2, 10, 0.24), roofDeckMat);
+    const fullSideEast = new THREE.Mesh(buildVaultStripGeometry(22, hw / 2, -hd / 2, hd / 2, 10, 0.24), roofDeckMat);
+    ceilingGroup.add(fullSideWest, fullSideEast);
+
+    const bayCenters = [-24, -12, 0, 12, 24];
+    for (const bz of bayCenters) {
+      const skyGeo = buildVaultStripGeometry(-22, 22, bz - 3.6, bz + 3.6, 16, 0.2);
+      ceilingGroup.add(new THREE.Mesh(skyGeo, skylightMat));
+    }
+    // Solid curved ribs between skylight bays across central crown
+    for (let z = -hd / 2; z < hd / 2; z += 12) {
+      const capGeo = buildVaultStripGeometry(-22, 22, z, Math.min(hd / 2, z + 2.4), 12, 0.24);
+      ceilingGroup.add(new THREE.Mesh(capGeo, roofDeckMat));
+    }
+    ceilingGroup.add(
+      new THREE.Mesh(buildVaultStripGeometry(-22, 22, hd / 2 - 2.4, hd / 2, 12, 0.24), roofDeckMat)
+    );
   }, [activeHall, showAisles]);
 
   // Rebuild dynamic booths (skip rebuilding geometry while actively dragging gizmo so drag stays silky smooth)
@@ -1163,189 +1296,285 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       boothGroups.set(booth.id, boothRoot);
       pickables.push(boothRoot);
 
-      // Woven loop-pile carpet booth platform
-      const platformH = 0.16;
-      const platformColor = booth.status === 'Available' ? 0xdbeafe : 0xf1f5f9;
-      const platform = new THREE.Mesh(
-        new THREE.BoxGeometry(booth.width, platformH, booth.depth),
-        new THREE.MeshStandardMaterial({
-          color: platformColor,
-          map: pbr.carpet.map,
-          roughnessMap: pbr.carpet.roughnessMap,
-          bumpMap: pbr.carpet.bumpMap,
-          bumpScale: 0.012,
-          roughness: 1.0,
-          metalness: 0.04,
-        })
-      );
-      platform.position.y = platformH / 2;
-      platform.receiveShadow = true;
-      platform.castShadow = true;
-      platform.userData = { boothId: booth.id };
-      boothRoot.add(platform);
+      const isPlaceholder = booth.status === 'Available' || booth.status === 'Reserved';
+      const isReserved = booth.status === 'Reserved';
+      const platformH = isPlaceholder ? 0.1 : 0.16;
 
-      // Beveled edge trim around all 4 sides
-      const trimMat = new THREE.MeshStandardMaterial({
-        color: hasError ? 0xdc2626 : isSelected ? 0x1d4ed8 : new THREE.Color(booth.accentColor),
-        roughness: 0.32,
-        metalness: 0.38,
-      });
-      const trimFront = new THREE.Mesh(new THREE.BoxGeometry(booth.width + 0.06, 0.06, 0.12), trimMat);
-      trimFront.position.set(0, platformH + 0.01, booth.depth / 2 - 0.04);
-      boothRoot.add(trimFront);
-      const trimBack = trimFront.clone();
-      trimBack.position.z = -booth.depth / 2 + 0.04;
-      boothRoot.add(trimBack);
-      const trimLeft = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, booth.depth + 0.06), trimMat);
-      trimLeft.position.set(-booth.width / 2 + 0.04, platformH + 0.01, 0);
-      boothRoot.add(trimLeft);
-      const trimRight = trimLeft.clone();
-      trimRight.position.x = booth.width / 2 - 0.04;
-      boothRoot.add(trimRight);
+      if (isPlaceholder) {
+        // Translucent hatched blueprint floor pad + dashed border + corner bollards + double-sided leasing standee
+        const padMat = new THREE.MeshStandardMaterial({
+          map: isReserved ? pbr.placeholderResvFloor : pbr.placeholderAvailFloor,
+          transparent: true,
+          opacity: isSelected ? 0.92 : 0.78,
+          depthWrite: false,
+          roughness: 0.65,
+          metalness: 0.05,
+        });
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(booth.width, platformH, booth.depth), padMat);
+        pad.position.y = platformH / 2;
+        pad.receiveShadow = true;
+        pad.userData = { boothId: booth.id };
+        boothRoot.add(pad);
 
-      const contact = new THREE.Mesh(
-        new THREE.PlaneGeometry(booth.width * 1.14, booth.depth * 1.14),
-        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.58 })
-      );
-      contact.rotation.x = -Math.PI / 2;
-      contact.position.y = 0.01;
-      boothRoot.add(contact);
+        // Dashed perimeter outline (computeLineDistances required for dashed rendering)
+        const hx = booth.width / 2 - 0.05;
+        const hz = booth.depth / 2 - 0.05;
+        const dashedPts = [
+          new THREE.Vector3(-hx, platformH + 0.04, -hz),
+          new THREE.Vector3(hx, platformH + 0.04, -hz),
+          new THREE.Vector3(hx, platformH + 0.04, hz),
+          new THREE.Vector3(-hx, platformH + 0.04, hz),
+          new THREE.Vector3(-hx, platformH + 0.04, -hz),
+        ];
+        const dashGeo = new THREE.BufferGeometry().setFromPoints(dashedPts);
+        const dashMat = new THREE.LineDashedMaterial({
+          color: hasError ? 0xdc2626 : isSelected ? 0x0f172a : isReserved ? 0xd97706 : 0x1d4ed8,
+          dashSize: 0.65,
+          gapSize: 0.35,
+          linewidth: 1,
+        });
+        const dashLine = new THREE.Line(dashGeo, dashMat);
+        dashLine.computeLineDistances();
+        boothRoot.add(dashLine);
 
-      const backH = Math.min(booth.height - 0.5, 4.2);
-      if (booth.width >= 3) {
-        const wallW = booth.width - 0.2;
-        const wall = new THREE.Mesh(
-          new THREE.BoxGeometry(wallW, backH, 0.22),
-          boothWallMat
-        );
-        wall.position.set(0, platformH + backH / 2, -booth.depth / 2 + 0.25);
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        boothRoot.add(wall);
-
-        // Recessed brushed-metal bezel frame + backlit LED screen + warm soffit light bar
-        const screenW = Math.min(wallW * 0.72, 6.2);
-        const screenH = Math.min(backH * 0.6, 3.0);
-        const bezel = new THREE.Mesh(
-          new THREE.BoxGeometry(screenW + 0.22, screenH + 0.22, 0.08),
-          boothTrussMat
-        );
-        bezel.position.set(0, platformH + backH * 0.52, -booth.depth / 2 + 0.36);
-        boothRoot.add(bezel);
-
-        const scrTex = createScreenTexture(booth.screenHeadline, booth.tagline, booth.accentColor, maxAniso);
-        const screenMesh = new THREE.Mesh(
-          new THREE.PlaneGeometry(screenW, screenH),
-          new THREE.MeshStandardMaterial({
-            map: scrTex,
-            emissiveMap: scrTex,
-            emissive: 0xffffff,
-            emissiveIntensity: 0.24,
-            roughness: 0.22,
-            metalness: 0.12,
-          })
-        );
-        screenMesh.position.set(0, platformH + backH * 0.52, -booth.depth / 2 + 0.41);
-        boothRoot.add(screenMesh);
-
-        const soffitBar = new THREE.Mesh(
-          new THREE.BoxGeometry(screenW * 0.9, 0.045, 0.08),
-          new THREE.MeshStandardMaterial({
-            color: 0xffffff,
-            emissive: 0xfef3c7,
-            emissiveIntensity: 0.95,
-            roughness: 0.25,
-          })
-        );
-        soffitBar.position.set(0, platformH + backH * 0.52 + screenH / 2 + 0.26, -booth.depth / 2 + 0.42);
-        boothRoot.add(soffitBar);
-
-        if (booth.width >= 6) {
-          const trussH = booth.height - 0.35;
-          for (const px of [-booth.width / 2 + 0.28, booth.width / 2 - 0.28]) {
-            const pillar = new THREE.Mesh(
-              new THREE.BoxGeometry(0.24, trussH, 0.24),
-              boothTrussMat
-            );
-            pillar.position.set(px, platformH + trussH / 2, booth.depth / 2 - 0.28);
-            pillar.castShadow = true;
-            boothRoot.add(pillar);
+        // Four corner stanchion bollards with subtle accent cap ring
+        const bollardAccent = new THREE.MeshStandardMaterial({
+          color: isReserved ? 0xd97706 : 0x1d4ed8,
+          emissive: isReserved ? 0xb45309 : 0x1e40af,
+          emissiveIntensity: 0.25,
+          roughness: 0.3,
+          metalness: 0.4,
+        });
+        for (const cx of [-hx + 0.14, hx - 0.14]) {
+          for (const cz of [-hz + 0.14, hz - 0.14]) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.62, 10), boothTrussMat);
+            post.position.set(cx, platformH + 0.31, cz);
+            boothRoot.add(post);
+            const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.09, 10), bollardAccent);
+            cap.position.set(cx, platformH + 0.64, cz);
+            boothRoot.add(cap);
           }
-
-          const signTex = createBoothSignTexture(booth.code, booth.companyName, booth.accentColor, maxAniso);
-          const fascia = new THREE.Mesh(
-            new THREE.BoxGeometry(booth.width - 0.1, 0.72, 0.26),
-            [
-              boothTrussMat,
-              boothTrussMat,
-              boothTrussMat,
-              boothTrussMat,
-              new THREE.MeshStandardMaterial({
-                map: signTex,
-                emissiveMap: signTex,
-                emissive: 0xffffff,
-                emissiveIntensity: 0.26,
-                roughness: 0.28,
-                metalness: 0.12,
-              }),
-              boothTrussMat,
-            ]
-          );
-          fascia.position.set(0, platformH + trussH - 0.22, booth.depth / 2 - 0.28);
-          fascia.castShadow = true;
-          boothRoot.add(fascia);
-
-          // Upgraded booth reception counter (dark marble top + accent front panel)
-          const cw = Math.min(2.4, booth.width * 0.28);
-          const counterBody = new THREE.Mesh(
-            new THREE.BoxGeometry(cw, 0.9, 0.62),
-            new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.32 })
-          );
-          counterBody.position.set(-booth.width * 0.28, platformH + 0.45, booth.depth / 2 - 0.95);
-          counterBody.castShadow = true;
-          boothRoot.add(counterBody);
-
-          const counterStrip = new THREE.Mesh(
-            new THREE.BoxGeometry(cw + 0.02, 0.16, 0.04),
-            new THREE.MeshStandardMaterial({ color: booth.accentColor, roughness: 0.32, metalness: 0.25 })
-          );
-          counterStrip.position.set(-booth.width * 0.28, platformH + 0.56, booth.depth / 2 - 0.63);
-          boothRoot.add(counterStrip);
-
-          const counterTop = new THREE.Mesh(
-            new THREE.BoxGeometry(cw + 0.14, 0.08, 0.74),
-            boothMarbleMat
-          );
-          counterTop.position.set(-booth.width * 0.28, platformH + 0.94, booth.depth / 2 - 0.95);
-          counterTop.castShadow = true;
-          boothRoot.add(counterTop);
         }
 
-        // Clearcoat glass corner guardrails on L / XL booths
-        if (booth.width >= 9) {
-          for (const side of [-1, 1] as const) {
-            const glassRail = new THREE.Mesh(
-              new THREE.BoxGeometry(0.05, 1.0, booth.depth * 0.45),
-              guardGlassMat
-            );
-            glassRail.position.set(
-              side * (booth.width / 2 - 0.08),
-              platformH + 0.5,
-              -booth.depth * 0.22
-            );
-            glassRail.renderOrder = 2;
-            boothRoot.add(glassRail);
+        // Double-sided upright leasing kiosk sign ("招商中" / "意向锁定")
+        const standTex = createForLeaseStandTexture(
+          booth.code,
+          booth.tier,
+          booth.width,
+          booth.depth,
+          booth.priceAnnual,
+          isReserved ? 'Reserved' : 'Available',
+          maxAniso
+        );
+        const standMat = new THREE.MeshStandardMaterial({
+          map: standTex,
+          roughness: 0.34,
+          metalness: 0.06,
+        });
+        const signW = Math.min(1.65, booth.width * 0.42);
+        const signH = signW * 1.5;
+        const standZ = booth.width <= 4 ? 0 : booth.depth * 0.18;
 
-            const railCap = new THREE.Mesh(
-              new THREE.BoxGeometry(0.09, 0.05, booth.depth * 0.46),
-              boothTrussMat
+        const standBase = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.22, 0.1, 0.56), boothTrussMat);
+        standBase.position.set(0, platformH + 0.05, standZ);
+        standBase.castShadow = true;
+        boothRoot.add(standBase);
+
+        const standFrame = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.12, signH + 0.12, 0.12), [
+          boothTrussMat,
+          boothTrussMat,
+          boothTrussMat,
+          boothTrussMat,
+          standMat,
+          standMat,
+        ]);
+        standFrame.position.set(0, platformH + 0.1 + signH / 2 + 0.06, standZ);
+        standFrame.castShadow = true;
+        standFrame.userData = { boothId: booth.id };
+        boothRoot.add(standFrame);
+      } else {
+        // Woven loop-pile carpet booth platform
+        const platform = new THREE.Mesh(
+          new THREE.BoxGeometry(booth.width, platformH, booth.depth),
+          new THREE.MeshStandardMaterial({
+            color: 0xf1f5f9,
+            map: pbr.carpet.map,
+            roughnessMap: pbr.carpet.roughnessMap,
+            bumpMap: pbr.carpet.bumpMap,
+            bumpScale: 0.012,
+            roughness: 1.0,
+            metalness: 0.04,
+          })
+        );
+        platform.position.y = platformH / 2;
+        platform.receiveShadow = true;
+        platform.castShadow = true;
+        platform.userData = { boothId: booth.id };
+        boothRoot.add(platform);
+
+        // Beveled edge trim around all 4 sides
+        const trimMat = new THREE.MeshStandardMaterial({
+          color: hasError ? 0xdc2626 : isSelected ? 0x1d4ed8 : new THREE.Color(booth.accentColor),
+          roughness: 0.32,
+          metalness: 0.38,
+        });
+        const trimFront = new THREE.Mesh(new THREE.BoxGeometry(booth.width + 0.06, 0.06, 0.12), trimMat);
+        trimFront.position.set(0, platformH + 0.01, booth.depth / 2 - 0.04);
+        boothRoot.add(trimFront);
+        const trimBack = trimFront.clone();
+        trimBack.position.z = -booth.depth / 2 + 0.04;
+        boothRoot.add(trimBack);
+        const trimLeft = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, booth.depth + 0.06), trimMat);
+        trimLeft.position.set(-booth.width / 2 + 0.04, platformH + 0.01, 0);
+        boothRoot.add(trimLeft);
+        const trimRight = trimLeft.clone();
+        trimRight.position.x = booth.width / 2 - 0.04;
+        boothRoot.add(trimRight);
+
+        const contact = new THREE.Mesh(
+          new THREE.PlaneGeometry(booth.width * 1.14, booth.depth * 1.14),
+          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.58 })
+        );
+        contact.rotation.x = -Math.PI / 2;
+        contact.position.y = 0.01;
+        boothRoot.add(contact);
+
+        const backH = Math.min(booth.height - 0.5, 4.2);
+        if (booth.width >= 3) {
+          const wallW = booth.width - 0.2;
+          const wall = new THREE.Mesh(
+            new THREE.BoxGeometry(wallW, backH, 0.22),
+            boothWallMat
+          );
+          wall.position.set(0, platformH + backH / 2, -booth.depth / 2 + 0.25);
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          boothRoot.add(wall);
+
+          // Recessed brushed-metal bezel frame + backlit LED screen + warm soffit light bar
+          const screenW = Math.min(wallW * 0.72, 6.2);
+          const screenH = Math.min(backH * 0.6, 3.0);
+          const bezel = new THREE.Mesh(
+            new THREE.BoxGeometry(screenW + 0.22, screenH + 0.22, 0.08),
+            boothTrussMat
+          );
+          bezel.position.set(0, platformH + backH * 0.52, -booth.depth / 2 + 0.36);
+          boothRoot.add(bezel);
+
+          const scrTex = createScreenTexture(booth.screenHeadline, booth.tagline, booth.accentColor, maxAniso);
+          const screenMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(screenW, screenH),
+            new THREE.MeshStandardMaterial({
+              map: scrTex,
+              emissiveMap: scrTex,
+              emissive: 0xffffff,
+              emissiveIntensity: 0.24,
+              roughness: 0.22,
+              metalness: 0.12,
+            })
+          );
+          screenMesh.position.set(0, platformH + backH * 0.52, -booth.depth / 2 + 0.41);
+          boothRoot.add(screenMesh);
+
+          const soffitBar = new THREE.Mesh(
+            new THREE.BoxGeometry(screenW * 0.9, 0.045, 0.08),
+            new THREE.MeshStandardMaterial({
+              color: 0xffffff,
+              emissive: 0xfef3c7,
+              emissiveIntensity: 0.95,
+              roughness: 0.25,
+            })
+          );
+          soffitBar.position.set(0, platformH + backH * 0.52 + screenH / 2 + 0.26, -booth.depth / 2 + 0.42);
+          boothRoot.add(soffitBar);
+
+          if (booth.width >= 6) {
+            const trussH = booth.height - 0.35;
+            for (const px of [-booth.width / 2 + 0.28, booth.width / 2 - 0.28]) {
+              const pillar = new THREE.Mesh(
+                new THREE.BoxGeometry(0.24, trussH, 0.24),
+                boothTrussMat
+              );
+              pillar.position.set(px, platformH + trussH / 2, booth.depth / 2 - 0.28);
+              pillar.castShadow = true;
+              boothRoot.add(pillar);
+            }
+
+            const signTex = createBoothSignTexture(booth.code, booth.companyName, booth.accentColor, maxAniso);
+            const fascia = new THREE.Mesh(
+              new THREE.BoxGeometry(booth.width - 0.1, 0.72, 0.26),
+              [
+                boothTrussMat,
+                boothTrussMat,
+                boothTrussMat,
+                boothTrussMat,
+                new THREE.MeshStandardMaterial({
+                  map: signTex,
+                  emissiveMap: signTex,
+                  emissive: 0xffffff,
+                  emissiveIntensity: 0.26,
+                  roughness: 0.28,
+                  metalness: 0.12,
+                }),
+                boothTrussMat,
+              ]
             );
-            railCap.position.set(
-              side * (booth.width / 2 - 0.08),
-              platformH + 1.01,
-              -booth.depth * 0.22
+            fascia.position.set(0, platformH + trussH - 0.22, booth.depth / 2 - 0.28);
+            fascia.castShadow = true;
+            boothRoot.add(fascia);
+
+            // Upgraded booth reception counter (dark marble top + accent front panel)
+            const cw = Math.min(2.4, booth.width * 0.28);
+            const counterBody = new THREE.Mesh(
+              new THREE.BoxGeometry(cw, 0.9, 0.62),
+              new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.32 })
             );
-            boothRoot.add(railCap);
+            counterBody.position.set(-booth.width * 0.28, platformH + 0.45, booth.depth / 2 - 0.95);
+            counterBody.castShadow = true;
+            boothRoot.add(counterBody);
+
+            const counterStrip = new THREE.Mesh(
+              new THREE.BoxGeometry(cw + 0.02, 0.16, 0.04),
+              new THREE.MeshStandardMaterial({ color: booth.accentColor, roughness: 0.32, metalness: 0.25 })
+            );
+            counterStrip.position.set(-booth.width * 0.28, platformH + 0.56, booth.depth / 2 - 0.63);
+            boothRoot.add(counterStrip);
+
+            const counterTop = new THREE.Mesh(
+              new THREE.BoxGeometry(cw + 0.14, 0.08, 0.74),
+              boothMarbleMat
+            );
+            counterTop.position.set(-booth.width * 0.28, platformH + 0.94, booth.depth / 2 - 0.95);
+            counterTop.castShadow = true;
+            boothRoot.add(counterTop);
+          }
+
+          // Clearcoat glass corner guardrails on L / XL booths
+          if (booth.width >= 9) {
+            for (const side of [-1, 1] as const) {
+              const glassRail = new THREE.Mesh(
+                new THREE.BoxGeometry(0.05, 1.0, booth.depth * 0.45),
+                guardGlassMat
+              );
+              glassRail.position.set(
+                side * (booth.width / 2 - 0.08),
+                platformH + 0.5,
+                -booth.depth * 0.22
+              );
+              glassRail.renderOrder = 2;
+              boothRoot.add(glassRail);
+
+              const railCap = new THREE.Mesh(
+                new THREE.BoxGeometry(0.09, 0.05, booth.depth * 0.46),
+                boothTrussMat
+              );
+              railCap.position.set(
+                side * (booth.width / 2 - 0.08),
+                platformH + 1.01,
+                -booth.depth * 0.22
+              );
+              boothRoot.add(railCap);
+            }
           }
         }
       }
@@ -1389,7 +1618,7 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
           triangles: loadedGlbCacheRef.current.triangles,
           fitsBooth,
         });
-      } else if (booth.equipmentKind !== 'empty') {
+      } else if (!isPlaceholder && booth.equipmentKind !== 'empty') {
         const eqScale =
           booth.tier === 'S' ? 0.85 : booth.tier === 'M' ? 0.95 : booth.tier === 'L' ? 1.05 : 1.15;
         const built = buildCompositeEquipment(
@@ -1474,21 +1703,21 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
     if (cameraPreset === 'top') {
       refs.controls.enabled = true;
       refs.cameraGoal = {
-        pos: new THREE.Vector3(0, 62, 0.01),
+        pos: new THREE.Vector3(0, 102, 0.01),
         target: new THREE.Vector3(0, 0, 0),
       };
     } else if (cameraPreset === 'walk') {
       refs.cameraGoal = null;
       refs.controls.enabled = false;
       const hall = HALL_SPECS[activeHall];
-      refs.camera.position.set(0, 1.68, hall.depth / 2 - 4);
+      refs.camera.position.set(0, 1.68, hall.depth / 2 - 6);
       walkStateRef.current.yaw = 0;
-      walkStateRef.current.pitch = -0.04;
+      walkStateRef.current.pitch = -0.02;
     } else {
       refs.controls.enabled = true;
       refs.cameraGoal = {
-        pos: new THREE.Vector3(0, 25, 38),
-        target: new THREE.Vector3(0, 1.2, -2),
+        pos: new THREE.Vector3(0, 40, 66),
+        target: new THREE.Vector3(0, 2.0, -2),
       };
     }
   }, [cameraPreset, activeHall]);
@@ -1502,10 +1731,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
       if (typeof teleportTarget.yaw === 'number') {
         walkStateRef.current.yaw = teleportTarget.yaw;
       }
-      walkStateRef.current.pitch = -0.04;
+      walkStateRef.current.pitch = -0.02;
     } else if (cameraPresetRef.current === 'top') {
       refs.cameraGoal = {
-        pos: new THREE.Vector3(teleportTarget.x, 54, teleportTarget.z + 0.01),
+        pos: new THREE.Vector3(teleportTarget.x, 78, teleportTarget.z + 0.01),
         target: new THREE.Vector3(teleportTarget.x, 0, teleportTarget.z),
       };
     } else {
@@ -1556,7 +1785,10 @@ export const ExhibitionScene3D: React.FC<ExhibitionScene3DProps> = ({
         <span>
           {cameraPreset === 'walk'
             ? t('WASD / 方向键移动 · 拖拽转头 · Q/E 旋转', 'WASD / Arrows move · Drag look · Q/E turn')
-            : 'RH · Y-up · +Z fwd · 1u = 1m'}
+            : t(
+                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · 墙${HALL_SPECS[activeHall].height}m / 拱高${HALL_SPECS[activeHall].crownHeight}m`,
+                `${HALL_SPECS[activeHall].width}×${HALL_SPECS[activeHall].depth}m · Wall ${HALL_SPECS[activeHall].height}m / Vault ${HALL_SPECS[activeHall].crownHeight}m`
+              )}
         </span>
       </div>
 

@@ -1,6 +1,6 @@
 import { AuditEntry, BoothData, LeadRecord, MarketplaceItem, PackageSubmission } from '../types/pureexpo';
 
-export const INITIAL_BOOTHS: BoothData[] = [
+const ALLOCATED_BOOTHS: BoothData[] = [
   {
     id: 'booth-a101',
     code: 'A-101',
@@ -10,8 +10,8 @@ export const INITIAL_BOOTHS: BoothData[] = [
     width: 12,
     depth: 12,
     height: 6.0,
-    posX: -14,
-    posZ: -8.5,
+    posX: -11,
+    posZ: -12,
     rotY: 0,
     status: 'Allocated',
     priceAnnual: 30000,
@@ -92,8 +92,8 @@ export const INITIAL_BOOTHS: BoothData[] = [
     width: 9,
     depth: 9,
     height: 5.0,
-    posX: 12,
-    posZ: -9.5,
+    posX: 11,
+    posZ: -12,
     rotY: 0,
     status: 'Allocated',
     priceAnnual: 18000,
@@ -174,9 +174,9 @@ export const INITIAL_BOOTHS: BoothData[] = [
     width: 6,
     depth: 6,
     height: 4.5,
-    posX: -15,
-    posZ: 9.5,
-    rotY: 180,
+    posX: -30,
+    posZ: -11,
+    rotY: 90,
     status: 'Allocated',
     priceAnnual: 8000,
     exhibitorId: 'tenant_veridian_auto',
@@ -246,9 +246,9 @@ export const INITIAL_BOOTHS: BoothData[] = [
     width: 3,
     depth: 3,
     height: 3.5,
-    posX: 14,
-    posZ: 9.5,
-    rotY: 180,
+    posX: 30,
+    posZ: 11,
+    rotY: 270,
     status: 'Allocated',
     priceAnnual: 3000,
     exhibitorId: 'tenant_solis_sensor',
@@ -318,8 +318,8 @@ export const INITIAL_BOOTHS: BoothData[] = [
     width: 9,
     depth: 9,
     height: 5.0,
-    posX: -12,
-    posZ: -7.5,
+    posX: -11,
+    posZ: -12,
     rotY: 0,
     status: 'Allocated',
     priceAnnual: 18000,
@@ -390,8 +390,8 @@ export const INITIAL_BOOTHS: BoothData[] = [
     width: 6,
     depth: 6,
     height: 4.5,
-    posX: 12,
-    posZ: -7.5,
+    posX: 11,
+    posZ: -12,
     rotY: 0,
     status: 'Allocated',
     priceAnnual: 8000,
@@ -454,6 +454,140 @@ export const INITIAL_BOOTHS: BoothData[] = [
     },
   },
 ];
+
+interface PlaceholderSpec {
+  id: string;
+  code: string;
+  hallId: 'hall-a' | 'hall-b';
+  zone: string;
+  tier: 'S' | 'M' | 'L' | 'XL';
+  posX: number;
+  posZ: number;
+  rotY: number;
+  status: 'Available' | 'Reserved';
+  companyName?: string;
+}
+
+const TIER_DIM = {
+  S: { width: 3, depth: 3, height: 3.5, price: 3000 },
+  M: { width: 6, depth: 6, height: 4.5, price: 8000 },
+  L: { width: 9, depth: 9, height: 5.0, price: 18000 },
+  XL: { width: 12, depth: 12, height: 6.0, price: 30000 },
+};
+
+function makePlaceholderBooth(spec: PlaceholderSpec): BoothData {
+  const dim = TIER_DIM[spec.tier];
+  const isReserved = spec.status === 'Reserved';
+  return {
+    id: spec.id,
+    code: spec.code,
+    hallId: spec.hallId,
+    zone: spec.zone,
+    tier: spec.tier,
+    width: dim.width,
+    depth: dim.depth,
+    height: dim.height,
+    posX: spec.posX,
+    posZ: spec.posZ,
+    rotY: spec.rotY,
+    status: spec.status,
+    priceAnnual: dim.price,
+    exhibitorId: isReserved ? `reserved_${spec.code.toLowerCase()}` : `open_${spec.code.toLowerCase()}`,
+    companyName: spec.companyName ?? (isReserved ? '意向锁定展位' : '招商中 · 虚位以待'),
+    industry: isReserved ? '已提交占位申请，待审核签约' : '开放预约 / 支持定制装修或合并扩建',
+    tagline: `${dim.width}m × ${dim.depth}m · 净高限 ${dim.height}m`,
+    accentColor: isReserved ? '#D97706' : '#2563EB',
+    templateName: `${spec.tier} Placeholder Shell`,
+    screenHeadline: `${spec.code} ${isReserved ? '意向锁定' : '招商中'}`,
+    equipmentKind: 'empty',
+    equipmentOffsetX: 0,
+    equipmentOffsetZ: 0,
+    animationActive: false,
+    installedPackageId: 'com.pureexpo.placeholder',
+    installedPackageVersion: '1.0.0',
+    onlineSalesRep: '平台招商中心',
+    repAvailable: true,
+    liveStreamTitle: '暂无直播排期',
+    liveStreamViewers: 0,
+    permissions: {
+      owner: 'platform_official',
+      canMove: false,
+      canResize: false,
+      canDecorate: true,
+    },
+    agent: {
+      name: '官方招商顾问',
+      role: '展位租赁与扩建咨询',
+      personality: '清晰高效',
+      greeting: `您好！${spec.code} 为 ${spec.tier} 级占位展位（${dim.width}m × ${dim.depth}m），年租参考 ¥${dim.price.toLocaleString()}。您可以点击上方“预约占位”提交入驻申请。`,
+      openness: 'Level 1',
+      voiceEnabled: false,
+      endpointUrl: '',
+      handoffThreshold: '需要定制面积或合并相邻展位时转官方招商团队',
+    },
+    products: [
+      {
+        id: `p-slot-${spec.code.toLowerCase()}`,
+        sku: `SLOT-${spec.tier}-${spec.code}`,
+        name: `${spec.tier} 级标准展位使用权`,
+        category: 'Booth Lease',
+        specs: `${dim.width}m × ${dim.depth}m × ${dim.height}m · 含官方水电与 AI 接待基线`,
+        priceRange: `¥${dim.price.toLocaleString()} / 年`,
+        leadTime: '审核后即时开通',
+        stockStatus: isReserved ? '意向锁定' : '可预约',
+      },
+    ],
+    capabilitiesGranted: {
+      'product.display': true,
+      'product.configure': false,
+      'video.play': false,
+      'video.call': false,
+      'agent.chat': true,
+      'agent.voice': false,
+      'navigation.anchor': true,
+      'navigation.route': true,
+      'booking.request': true,
+      'analytics.event': true,
+    },
+  };
+}
+
+const PLACEHOLDER_BOOTHS: BoothData[] = [
+  // Hall A: South Flagship Dual-Row
+  makePlaceholderBooth({ id: 'booth-a201', code: 'A-201', hallId: 'hall-a', zone: 'Premium Booth Area', tier: 'XL', posX: -11, posZ: 12, rotY: 180, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a202', code: 'A-202', hallId: 'hall-a', zone: 'Premium Booth Area', tier: 'L', posX: 11, posZ: 12, rotY: 180, status: 'Reserved', companyName: '星辰激光装备（意向）' }),
+  // Hall A: West Side Multi-Row Standard Booths
+  makePlaceholderBooth({ id: 'booth-a301', code: 'A-301', hallId: 'hall-a', zone: 'West Standard Zone', tier: 'M', posX: -30, posZ: -22, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a302', code: 'A-302', hallId: 'hall-a', zone: 'West Standard Zone', tier: 'M', posX: -30, posZ: 11, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a303', code: 'A-303', hallId: 'hall-a', zone: 'West Standard Zone', tier: 'M', posX: -30, posZ: 22, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a401', code: 'A-401', hallId: 'hall-a', zone: 'West Expansion Row', tier: 'M', posX: -41, posZ: -22, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a402', code: 'A-402', hallId: 'hall-a', zone: 'West Expansion Row', tier: 'M', posX: -41, posZ: -11, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a403', code: 'A-403', hallId: 'hall-a', zone: 'West Expansion Row', tier: 'S', posX: -41, posZ: 11, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a404', code: 'A-404', hallId: 'hall-a', zone: 'West Expansion Row', tier: 'S', posX: -41, posZ: 22, rotY: 90, status: 'Available' }),
+  // Hall A: East Side Multi-Row Standard Booths
+  makePlaceholderBooth({ id: 'booth-a304', code: 'A-304', hallId: 'hall-a', zone: 'East Standard Zone', tier: 'M', posX: 30, posZ: -22, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a305', code: 'A-305', hallId: 'hall-a', zone: 'East Standard Zone', tier: 'M', posX: 30, posZ: -11, rotY: 270, status: 'Reserved', companyName: '华创气动元件（意向）' }),
+  makePlaceholderBooth({ id: 'booth-a306', code: 'A-306', hallId: 'hall-a', zone: 'East Standard Zone', tier: 'M', posX: 30, posZ: 22, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a405', code: 'A-405', hallId: 'hall-a', zone: 'East Expansion Row', tier: 'M', posX: 41, posZ: -22, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a406', code: 'A-406', hallId: 'hall-a', zone: 'East Expansion Row', tier: 'M', posX: 41, posZ: -11, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a407', code: 'A-407', hallId: 'hall-a', zone: 'East Expansion Row', tier: 'S', posX: 41, posZ: 11, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-a408', code: 'A-408', hallId: 'hall-a', zone: 'East Expansion Row', tier: 'S', posX: 41, posZ: 22, rotY: 270, status: 'Available' }),
+
+  // Hall B: South Flagship Dual-Row
+  makePlaceholderBooth({ id: 'booth-b203', code: 'B-203', hallId: 'hall-b', zone: 'Automation & Robotics', tier: 'XL', posX: -11, posZ: 12, rotY: 180, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b204', code: 'B-204', hallId: 'hall-b', zone: 'Industrial Software', tier: 'L', posX: 11, posZ: 12, rotY: 180, status: 'Available' }),
+  // Hall B: West & East Multi-Row Standard Booths
+  makePlaceholderBooth({ id: 'booth-b301', code: 'B-301', hallId: 'hall-b', zone: 'West Standard Zone', tier: 'M', posX: -30, posZ: -11, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b302', code: 'B-302', hallId: 'hall-b', zone: 'West Standard Zone', tier: 'M', posX: -30, posZ: 11, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b303', code: 'B-303', hallId: 'hall-b', zone: 'West Expansion Row', tier: 'M', posX: -41, posZ: -11, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b304', code: 'B-304', hallId: 'hall-b', zone: 'West Expansion Row', tier: 'M', posX: -41, posZ: 11, rotY: 90, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b305', code: 'B-305', hallId: 'hall-b', zone: 'East Standard Zone', tier: 'M', posX: 30, posZ: -11, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b306', code: 'B-306', hallId: 'hall-b', zone: 'East Standard Zone', tier: 'M', posX: 30, posZ: 11, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b307', code: 'B-307', hallId: 'hall-b', zone: 'East Expansion Row', tier: 'M', posX: 41, posZ: -11, rotY: 270, status: 'Available' }),
+  makePlaceholderBooth({ id: 'booth-b308', code: 'B-308', hallId: 'hall-b', zone: 'East Expansion Row', tier: 'M', posX: 41, posZ: 11, rotY: 270, status: 'Available' }),
+];
+
+export const INITIAL_BOOTHS: BoothData[] = [...ALLOCATED_BOOTHS, ...PLACEHOLDER_BOOTHS];
 
 export const INITIAL_LEADS: LeadRecord[] = [
   {

@@ -797,3 +797,132 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   return texture;
 }
+
+/** Translucent hatched architectural blueprint grid for Available / Reserved placeholder booth floors */
+export function createPlaceholderFloorTexture(
+  status: 'Available' | 'Reserved',
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const size = 512;
+  const [c, ctx] = makeCanvas(size, size);
+  const isReserved = status === 'Reserved';
+
+  ctx.fillStyle = isReserved ? 'rgba(254, 243, 199, 0.42)' : 'rgba(219, 234, 254, 0.42)';
+  ctx.fillRect(0, 0, size, size);
+
+  // Diagonal architectural hatch lines
+  ctx.strokeStyle = isReserved ? 'rgba(217, 119, 6, 0.18)' : 'rgba(37, 99, 235, 0.16)';
+  ctx.lineWidth = 4;
+  for (let i = -size; i < size * 2; i += 48) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i - size, size);
+    ctx.stroke();
+  }
+
+  // Fine meter grid overlay
+  ctx.strokeStyle = isReserved ? 'rgba(180, 83, 9, 0.24)' : 'rgba(29, 78, 216, 0.22)';
+  ctx.lineWidth = 2;
+  for (let p = 0; p <= size; p += 128) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Upright double-sided leasing kiosk sign texture for Available / Reserved booths */
+export function createForLeaseStandTexture(
+  code: string,
+  tier: string,
+  width: number,
+  depth: number,
+  priceAnnual: number,
+  status: 'Available' | 'Reserved',
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 768);
+  const isReserved = status === 'Reserved';
+  const accent = isReserved ? '#D97706' : '#1D4ED8';
+  const accentSoft = isReserved ? '#FEF3C7' : '#DBEAFE';
+
+  // Card background
+  const grad = ctx.createLinearGradient(0, 0, 0, 768);
+  grad.addColorStop(0, '#FFFFFF');
+  grad.addColorStop(1, '#F1F5F9');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 768);
+
+  // Header accent band
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, 512, 168);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.font = '600 28px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`PUREEXPO · ${tier} TIER`, 256, 52);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 68px "JetBrains Mono", monospace';
+  ctx.fillText(code, 256, 114);
+
+  // Status badge pill
+  ctx.fillStyle = accentSoft;
+  ctx.fillRect(76, 224, 360, 88);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(76, 224, 360, 88);
+
+  ctx.fillStyle = accent;
+  ctx.font = '700 48px "Plus Jakarta Sans", "PingFang SC", sans-serif';
+  ctx.fillText(isReserved ? '意向锁定' : '招商中', 256, 270);
+
+  // English sub-label
+  ctx.fillStyle = '#475569';
+  ctx.font = '600 28px "JetBrains Mono", monospace';
+  ctx.fillText(isReserved ? 'RESERVED SLOT' : 'FOR LEASE', 256, 366);
+
+  // Dimensions & Area
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '700 44px "JetBrains Mono", monospace';
+  ctx.fillText(`${width}m × ${depth}m`, 256, 468);
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 28px "DM Sans", "PingFang SC", sans-serif';
+  ctx.fillText(`${Math.round(width * depth)} ㎡ 净空展位`, 256, 522);
+
+  // Divider
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(64, 578);
+  ctx.lineTo(448, 578);
+  ctx.stroke();
+
+  // Price
+  ctx.fillStyle = accent;
+  ctx.font = '700 42px "JetBrains Mono", monospace';
+  ctx.fillText(`¥${priceAnnual.toLocaleString()}/年`, 256, 636);
+
+  // Footer CTA
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '600 26px "DM Sans", "PingFang SC", sans-serif';
+  ctx.fillText(isReserved ? '点击查看锁定信息' : '点击预约占位 / 申请扩建', 256, 706);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}

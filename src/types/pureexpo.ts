@@ -183,23 +183,28 @@ export const TIER_PRESETS: Record<Exclude<BoothTier, 'Custom'>, { width: number;
   XL: { width: 12, depth: 12, height: 6.0, price: 30000 },
 };
 
-export const HALL_SPECS: Record<HallId, { id: HallId; name: string; subtitle: string; width: number; depth: number; height: number; originX: number }> = {
+export const HALL_SPECS: Record<
+  HallId,
+  { id: HallId; name: string; subtitle: string; width: number; depth: number; height: number; crownHeight: number; originX: number }
+> = {
   'hall-a': {
     id: 'hall-a',
     name: 'Hall A',
     subtitle: '智能装备与核心品牌馆',
-    width: 60,
-    depth: 44,
-    height: 8,
+    width: 100,
+    depth: 72,
+    height: 10,
+    crownHeight: 15,
     originX: 0,
   },
   'hall-b': {
     id: 'hall-b',
     name: 'Hall B',
     subtitle: '工业自动化、机器人与数字软件馆',
-    width: 60,
-    depth: 44,
-    height: 8,
+    width: 100,
+    depth: 72,
+    height: 10,
+    crownHeight: 15,
     originX: 0,
   },
 };

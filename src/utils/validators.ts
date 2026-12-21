@@ -83,12 +83,12 @@ export function validateHallSpatialRules(booths: BoothData[], hallId: HallId): S
         const gapX = Math.abs(a.posX - b.posX) - (a.width + b.width) / 2;
         const gapZ = Math.abs(a.posZ - b.posZ) - (a.depth + b.depth) / 2;
         const minGap = Math.max(gapX, gapZ);
-        if (minGap < 4.0) {
+        if (minGap < 3.5) {
           warnings.push({
             code: 'AISLE_CLEARANCE_LOW',
             severity: 'warning',
             path: `aisle.${a.code}-${b.code}`,
-            message: `${a.code} 与 ${b.code} 间距 ${minGap.toFixed(1)}m，低于建议主通道净宽 (4.0m)。`,
+            message: `${a.code} 与 ${b.code} 间距 ${minGap.toFixed(1)}m，低于建议次通道净宽 (3.5m)。`,
           });
         }
       }
@@ -117,7 +117,7 @@ export function buildSceneSchemaJSON(booths: BoothData[], hallId: HallId) {
     },
     bounds: {
       min: [-hall.width / 2, 0, -hall.depth / 2],
-      max: [hall.width / 2, hall.height, hall.depth / 2],
+      max: [hall.width / 2, hall.crownHeight, hall.depth / 2],
     },
     nodes: hallBooths.map((b) => ({
       nodeId: b.id,

@@ -18,6 +18,8 @@ import {
   Upload,
   Box,
   X,
+  Rows3,
+  Combine,
 } from 'lucide-react';
 import {
   AllocationStatus,
@@ -51,6 +53,9 @@ interface WorldEditorViewProps {
   canUndo: boolean;
   canRedo: boolean;
   onAddBooth: (hallId: HallId) => void;
+  onAddPlaceholderRow: (hallId: HallId) => void;
+  onAddPlaceholderSlot: (hallId: HallId, tier: 'S' | 'M' | 'L' | 'XL') => void;
+  onMergeBooths: (primaryId: string, neighborId: string) => void;
   onDeleteBooth: (id: string) => void;
   onResetLayout: () => void;
 }
@@ -66,6 +71,9 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   canUndo,
   canRedo,
   onAddBooth,
+  onAddPlaceholderRow,
+  onAddPlaceholderSlot,
+  onMergeBooths,
   onDeleteBooth,
   onResetLayout,
 }) => {
@@ -82,8 +90,25 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
   const [glbMeasurement, setGlbMeasurement] = useState<GlbBoundsMeasurement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const hallSpec = HALL_SPECS[activeHall];
+  const maxSliderX = Math.floor(hallSpec.width / 2 - 2);
+  const maxSliderZ = Math.floor(hallSpec.depth / 2 - 2);
   const hallBooths = useMemo(() => booths.filter((b) => b.hallId === activeHall), [booths, activeHall]);
   const selectedBooth = booths.find((b) => b.id === selectedId) ?? hallBooths[0] ?? null;
+  const nearestNeighbor = useMemo(() => {
+    if (!selectedBooth) return null;
+    let best: BoothData | null = null;
+    let bestDist = Infinity;
+    for (const b of hallBooths) {
+      if (b.id === selectedBooth.id) continue;
+      const dist = Math.hypot(b.posX - selectedBooth.posX, b.posZ - selectedBooth.posZ);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = b;
+      }
+    }
+    return best && bestDist <= 22 ? best : null;
+  }, [hallBooths, selectedBooth]);
   const spatialReport = useMemo(() => validateHallSpatialRules(booths, activeHall), [booths, activeHall]);
   const sceneJson = useMemo(() => JSON.stringify(buildSceneSchemaJSON(booths, activeHall), null, 2), [booths, activeHall]);
 
@@ -302,6 +327,13 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
 
         <div className="flex items-center gap-2">
           <button
+            onClick={() => onAddPlaceholderRow(activeHall)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1D4ED8] bg-[#1D4ED8]/8 hover:bg-[#1D4ED8]/15 border border-[#1D4ED8]/25 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Rows3 className="w-3.5 h-3.5" />
+            {t('扩建一排', 'Add Row')}
+          </button>
+          <button
             onClick={() => onAddBooth(activeHall)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -338,7 +370,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
           <div className="px-4 py-3 border-b border-slate-200">
             <h2 className="text-xs font-display font-semibold text-slate-900">{t('场景层级树', 'Scene Hierarchy')}</h2>
             <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
-              {HALL_SPECS[activeHall].width}m × {HALL_SPECS[activeHall].depth}m × {HALL_SPECS[activeHall].height}m
+              {hallSpec.width}m × {hallSpec.depth}m · {t(`墙${hallSpec.height}/拱${hallSpec.crownHeight}m`, `W${hallSpec.height}/V${hallSpec.crownHeight}m`)}
             </p>
           </div>
           <div className="flex-1 overflow-y-auto p-2 text-xs">
@@ -346,7 +378,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
             <div className="pl-3">
               <div className="flex items-center gap-1 px-2 py-1 text-slate-700 font-medium">
                 <ChevronRight className="w-3 h-3 rotate-90 text-slate-400" />
-                {HALL_SPECS[activeHall].name}
+                {hallSpec.name} ({hallBooths.length})
               </div>
               <div className="pl-4 space-y-0.5 mt-1">
                 {hallBooths.map((b) => {
@@ -356,14 +388,19 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     <button
                       key={b.id}
                       onClick={() => setSelectedId(b.id)}
-                      className={`w-full px-2.5 py-2 rounded-md text-left flex items-center justify-between transition-colors cursor-pointer ${
+                      className={`w-full px-2 py-1.5 rounded-md text-left flex items-center justify-between transition-colors cursor-pointer ${
                         isSel ? 'bg-[#1D4ED8]/10 text-[#1D4ED8] font-medium' : 'text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <span className="truncate">
+                      <span className="truncate flex items-center gap-1.5">
                         <span className="font-mono">{b.code}</span>
-                        <span className="mx-1.5 text-slate-300">·</span>
-                        <span>{b.tier}</span>
+                        <span className="text-slate-400">{b.tier}</span>
+                        {b.status === 'Available' && (
+                          <span className="text-[9px] font-semibold text-[#1D4ED8]">{t('招商', 'Open')}</span>
+                        )}
+                        {b.status === 'Reserved' && (
+                          <span className="text-[9px] font-semibold text-amber-700">{t('意向', 'Held')}</span>
+                        )}
                       </span>
                       <span
                         className={`text-[10px] font-mono ${
@@ -473,9 +510,9 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                       onChange={(e) => onUpdateBooth(selectedBooth.id, { status: e.target.value as AllocationStatus })}
                       className="w-full px-2 py-1.5 border border-slate-300 rounded-md bg-white focus:outline-none focus:border-[#1D4ED8]"
                     >
-                      <option value="Allocated">Allocated</option>
-                      <option value="Reserved">Reserved</option>
-                      <option value="Available">Available</option>
+                      <option value="Allocated">{t('已入驻 · Allocated', 'Allocated')}</option>
+                      <option value="Reserved">{t('意向锁定 · Reserved', 'Reserved')}</option>
+                      <option value="Available">{t('招商中 · Available', 'Available (For Lease)')}</option>
                     </select>
                   </div>
                   <div>
@@ -513,7 +550,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     <input
                       type="number"
                       min={2}
-                      max={20}
+                      max={32}
                       step={0.5}
                       value={selectedBooth.width}
                       onChange={(e) => onUpdateBooth(selectedBooth.id, { tier: 'Custom', width: Number(e.target.value) })}
@@ -525,7 +562,7 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     <input
                       type="number"
                       min={2}
-                      max={20}
+                      max={32}
                       step={0.5}
                       value={selectedBooth.depth}
                       onChange={(e) => onUpdateBooth(selectedBooth.id, { tier: 'Custom', depth: Number(e.target.value) })}
@@ -537,12 +574,75 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                     <input
                       type="number"
                       min={2}
-                      max={8}
+                      max={9}
                       step={0.5}
                       value={selectedBooth.height}
                       onChange={(e) => onUpdateBooth(selectedBooth.id, { height: Number(e.target.value) })}
                       className="w-full px-2 py-1.5 border border-slate-300 rounded-md font-mono tabular-nums"
                     />
+                  </div>
+                </div>
+              </div>
+
+              {/* Expansion, Merge & Placeholder Slots */}
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <label className="block font-semibold text-slate-900">
+                  {t('占位扩建与合并', 'Expand & Merge Slots')}
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() =>
+                      onUpdateBooth(selectedBooth.id, {
+                        tier: 'Custom',
+                        width: Math.min(32, selectedBooth.width + 3),
+                        priceAnnual: Math.round(selectedBooth.priceAnnual * ((selectedBooth.width + 3) / selectedBooth.width)),
+                      })
+                    }
+                    className="py-1.5 px-2 text-[11px] font-medium bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 rounded-md cursor-pointer"
+                  >
+                    +3m {t('宽', 'W')}
+                  </button>
+                  <button
+                    onClick={() =>
+                      onUpdateBooth(selectedBooth.id, {
+                        tier: 'Custom',
+                        depth: Math.min(32, selectedBooth.depth + 3),
+                        priceAnnual: Math.round(selectedBooth.priceAnnual * ((selectedBooth.depth + 3) / selectedBooth.depth)),
+                      })
+                    }
+                    className="py-1.5 px-2 text-[11px] font-medium bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 rounded-md cursor-pointer"
+                  >
+                    +3m {t('深', 'D')}
+                  </button>
+                </div>
+
+                <button
+                  disabled={!nearestNeighbor}
+                  onClick={() => {
+                    if (nearestNeighbor) onMergeBooths(selectedBooth.id, nearestNeighbor.id);
+                  }}
+                  className="w-full py-1.5 px-2.5 text-[11px] font-medium flex items-center justify-center gap-1.5 rounded-md border border-[#1D4ED8]/30 text-[#1D4ED8] bg-[#1D4ED8]/5 hover:bg-[#1D4ED8]/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Combine className="w-3.5 h-3.5" />
+                  {nearestNeighbor
+                    ? t(`合并相邻展位 (${nearestNeighbor.code})`, `Merge Adjacent (${nearestNeighbor.code})`)
+                    : t('附近无相邻可合并展位', 'No adjacent booth within 22m')}
+                </button>
+
+                <div>
+                  <span className="block text-[11px] text-slate-500 mb-1">
+                    {t('快速新增招商占位符', 'Quick Add Placeholder')}
+                  </span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(['S', 'M', 'L', 'XL'] as const).map((tier) => (
+                      <button
+                        key={tier}
+                        onClick={() => onAddPlaceholderSlot(activeHall, tier)}
+                        className="py-1 text-[11px] font-mono font-medium bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] border border-blue-200 rounded cursor-pointer"
+                      >
+                        +{tier}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -557,8 +657,8 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={-26}
-                    max={26}
+                    min={-maxSliderX}
+                    max={maxSliderX}
                     step={0.5}
                     value={selectedBooth.posX}
                     onChange={(e) => onUpdateBooth(selectedBooth.id, { posX: Number(e.target.value) })}
@@ -572,8 +672,8 @@ export const WorldEditorView: React.FC<WorldEditorViewProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={-18}
-                    max={18}
+                    min={-maxSliderZ}
+                    max={maxSliderZ}
                     step={0.5}
                     value={selectedBooth.posZ}
                     onChange={(e) => onUpdateBooth(selectedBooth.id, { posZ: Number(e.target.value) })}

@@ -79,29 +79,60 @@ export const HallMinimap: React.FC<HallMinimapProps> = ({
           role="img"
           aria-label={t('展厅平面导航地图，点击任意位置传送', 'Interactive hall minimap, click to teleport')}
         >
-          {/* Main aisles */}
+          {/* Main & secondary aisles */}
           <rect
             x={pad}
-            y={toY(-1.1)}
+            y={toY(-2.6)}
             width={svgW - pad * 2}
-            height={toH(4.2)}
+            height={toH(5.2)}
             fill="#E2E8F0"
           />
           <rect
-            x={toX(-2.2)}
+            x={toX(-2.6)}
             y={pad}
-            width={toW(4.4)}
+            width={toW(5.2)}
             height={svgH - pad * 2}
+            fill="#E2E8F0"
+          />
+          <rect
+            x={toX(-23.5)}
+            y={toY(-29)}
+            width={toW(3.0)}
+            height={toH(58)}
+            fill="#E2E8F0"
+          />
+          <rect
+            x={toX(20.5)}
+            y={toY(-29)}
+            width={toW(3.0)}
+            height={toH(58)}
             fill="#E2E8F0"
           />
 
           {/* Booth footprints */}
           {hallBooths.map((b) => {
             const isSelected = b.id === selectedBoothId;
+            const isAvail = b.status === 'Available';
+            const isResv = b.status === 'Reserved';
             const bx = toX(b.posX - b.width / 2);
             const by = toY(b.posZ - b.depth / 2);
             const bw = toW(b.width);
             const bh = toH(b.depth);
+            const fillColor = isSelected
+              ? '#1D4ED8'
+              : isAvail
+                ? '#DBEAFE'
+                : isResv
+                  ? '#FEF3C7'
+                  : b.accentColor;
+            const strokeColor = isSelected
+              ? '#0F172A'
+              : isAvail
+                ? '#1D4ED8'
+                : isResv
+                  ? '#D97706'
+                  : '#FFFFFF';
+            const textColor = isSelected || (!isAvail && !isResv) ? '#FFFFFF' : isResv ? '#B45309' : '#1E40AF';
             return (
               <g
                 key={b.id}
@@ -126,24 +157,27 @@ export const HallMinimap: React.FC<HallMinimapProps> = ({
                   y={by}
                   width={bw}
                   height={bh}
-                  rx={2}
-                  fill={isSelected ? '#1D4ED8' : b.accentColor}
-                  fillOpacity={isSelected ? 0.92 : 0.72}
-                  stroke={isSelected ? '#0F172A' : '#FFFFFF'}
+                  rx={1.5}
+                  fill={fillColor}
+                  fillOpacity={isSelected ? 0.94 : isAvail || isResv ? 0.72 : 0.85}
+                  stroke={strokeColor}
                   strokeWidth={isSelected ? 1.5 : 1}
+                  strokeDasharray={isAvail || isResv ? '2.5 1.5' : undefined}
                 />
-                <text
-                  x={bx + bw / 2}
-                  y={by + bh / 2 + 2.5}
-                  textAnchor="middle"
-                  fontSize="6.5"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontWeight="600"
-                  fill="#FFFFFF"
-                  pointerEvents="none"
-                >
-                  {b.code}
-                </text>
+                {bw >= 12 && (
+                  <text
+                    x={bx + bw / 2}
+                    y={by + bh / 2 + 2}
+                    textAnchor="middle"
+                    fontSize={bw < 18 ? '4.8' : '5.6'}
+                    fontFamily="JetBrains Mono, monospace"
+                    fontWeight="600"
+                    fill={textColor}
+                    pointerEvents="none"
+                  >
+                    {b.code}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -176,9 +210,23 @@ export const HallMinimap: React.FC<HallMinimapProps> = ({
             pointerEvents="none"
           />
         </svg>
-        <p className="text-[10px] text-slate-500 mt-1.5 text-center">
-          {t('点击展位或通道直接传送', 'Click a booth or aisle to teleport')}
-        </p>
+        <div className="flex items-center justify-between text-[10px] text-slate-500 mt-1.5 px-0.5">
+          <span className="flex items-center gap-1">
+            <span className="inline-block w-2 h-2 rounded-[2px] border border-dashed border-[#1D4ED8] bg-blue-100" />
+            {t('招商中', 'Open')}{' '}
+            <span className="font-mono font-semibold text-[#1D4ED8] tabular-nums">
+              {hallBooths.filter((b) => b.status === 'Available').length}
+            </span>
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="inline-block w-2 h-2 rounded-[2px] border border-dashed border-amber-600 bg-amber-100" />
+            {t('意向', 'Held')}{' '}
+            <span className="font-mono font-semibold text-amber-700 tabular-nums">
+              {hallBooths.filter((b) => b.status === 'Reserved').length}
+            </span>
+          </span>
+          <span className="text-slate-400">{t('点击传送', 'Click')}</span>
+        </div>
       </div>
     </div>
   );

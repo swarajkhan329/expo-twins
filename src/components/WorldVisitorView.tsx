@@ -16,11 +16,13 @@ import {
   BookmarkCheck,
   Clock,
   Trash2,
+  Building2,
 } from 'lucide-react';
 import { BoothData, HALL_SPECS, HallId, LeadRecord, MeetingRecord } from '../types/pureexpo';
 import { ExhibitionScene3D, TeleportRequest } from './ExhibitionScene3D';
 import { CameraPose2D, HallMinimap } from './HallMinimap';
 import { LiveVideoRoomModal } from './LiveVideoRoomModal';
+import { LeaseReservationModal, LeaseReservationPayload } from './LeaseReservationModal';
 import { degToQuaternionY } from '../utils/validators';
 import { AgentTurnContext, QuoteDraft, runAgentTurn } from '../utils/quotingAgent';
 import { useLang } from '../i18n/LanguageContext';
@@ -33,6 +35,7 @@ interface WorldVisitorViewProps {
   onSelectBooth: (id: string | null) => void;
   onToggleAnimation: (boothId: string) => void;
   onSubmitLead: (lead: Omit<LeadRecord, 'id' | 'createdAt' | 'status'>) => void;
+  onReserveBooth: (boothId: string, payload: LeaseReservationPayload) => void;
   favoriteBoothIds: string[];
   favoriteProductKeys: string[];
   onToggleFavoriteBooth: (boothId: string) => void;
@@ -59,6 +62,7 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
   onSelectBooth,
   onToggleAnimation,
   onSubmitLead,
+  onReserveBooth,
   favoriteBoothIds,
   favoriteProductKeys,
   onToggleFavoriteBooth,
@@ -70,6 +74,8 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
 }) => {
   const { lang, t } = useLang();
   const [drawerTab, setDrawerTab] = useState<'overview' | 'agent' | 'video'>('overview');
+  const [dirFilter, setDirFilter] = useState<'all' | 'allocated' | 'open'>('all');
+  const [reservingBooth, setReservingBooth] = useState<BoothData | null>(null);
   const [showSavedPanel, setShowSavedPanel] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatLog, setChatLog] = useState<Record<string, ChatMessage[]>>({});
@@ -81,7 +87,7 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
   const [leadSaved, setLeadSaved] = useState(false);
 
   // Minimap & camera state
-  const [cameraPose, setCameraPose] = useState<CameraPose2D>({ x: 0, z: 38, yaw: 0 });
+  const [cameraPose, setCameraPose] = useState<CameraPose2D>({ x: 0, z: 30, yaw: 0 });
   const [teleportTarget, setTeleportTarget] = useState<TeleportRequest | null>(null);
 
   // LiveKit Video Room modal & Meeting booking
@@ -214,6 +220,11 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
   };
 
   const hallBooths = booths.filter((b) => b.hallId === activeHall);
+  const filteredHallBooths = hallBooths.filter((b) => {
+    if (dirFilter === 'allocated') return b.status === 'Allocated';
+    if (dirFilter === 'open') return b.status === 'Available' || b.status === 'Reserved';
+    return true;
+  });
   const savedBooths = booths.filter((b) => favoriteBoothIds.includes(b.id));
   const savedProducts = favoriteProductKeys
     .map((key) => {
@@ -282,28 +293,69 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
                 <span className="text-xs font-display font-semibold text-slate-900">
                   {HALL_SPECS[activeHall].name} {t('展位导航', 'Directory')}
                 </span>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">{hallBooths.length}</span>
+                <span className="text-xs font-mono text-slate-500 tabular-nums">{filteredHallBooths.length}</span>
+              </div>
+              <div className="px-2.5 py-1.5 bg-slate-50 border-b border-slate-100 grid grid-cols-3 gap-1 text-[11px]">
+                <button
+                  onClick={() => setDirFilter('all')}
+                  className={`py-1 rounded font-medium cursor-pointer transition-colors ${
+                    dirFilter === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  {t('全部', 'All')}
+                </button>
+                <button
+                  onClick={() => setDirFilter('allocated')}
+                  className={`py-1 rounded font-medium cursor-pointer transition-colors ${
+                    dirFilter === 'allocated' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  {t('已入驻', 'Active')}
+                </button>
+                <button
+                  onClick={() => setDirFilter('open')}
+                  className={`py-1 rounded font-medium cursor-pointer transition-colors ${
+                    dirFilter === 'open' ? 'bg-white text-[#1D4ED8] shadow-xs' : 'text-slate-500 hover:text-[#1D4ED8]'
+                  }`}
+                >
+                  {t('招商中', 'Open')}
+                </button>
               </div>
               <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
-                {hallBooths.map((b) => (
-                  <button
-                    key={b.id}
-                    onClick={() => jumpToBooth(b)}
-                    className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono font-semibold text-slate-900">{b.code}</span>
-                        <span className="text-xs text-slate-500">{b.tier}</span>
+                {filteredHallBooths.map((b) => {
+                  const statusDot =
+                    b.status === 'Available'
+                      ? 'bg-[#1D4ED8]'
+                      : b.status === 'Reserved'
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500';
+                  return (
+                    <button
+                      key={b.id}
+                      onClick={() => jumpToBooth(b)}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-50 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot}`} />
+                          <span className="text-xs font-mono font-semibold text-slate-900">{b.code}</span>
+                          <span className="text-[11px] text-slate-500">{b.tier}</span>
+                          {b.status === 'Available' && (
+                            <span className="text-[10px] font-medium text-[#1D4ED8]">{t('招商中', 'Open')}</span>
+                          )}
+                          {b.status === 'Reserved' && (
+                            <span className="text-[10px] font-medium text-amber-700">{t('意向', 'Held')}</span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-600 truncate mt-0.5 pl-3">{b.companyName}</p>
                       </div>
-                      <p className="text-xs text-slate-600 truncate mt-0.5">{b.companyName}</p>
-                    </div>
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  </button>
-                ))}
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })}
               </div>
               <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500">
-                {t('点击展位触发声明式交互与动画', 'Click a booth to inspect & trigger animation')}
+                {t('点击招商展位可直接在线预约占位', 'Click an open booth to reserve online')}
               </div>
             </div>
           </div>
@@ -482,6 +534,22 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
                 <span className="font-semibold text-slate-900">{selectedBooth.code}</span>
                 <span aria-hidden="true">·</span>
                 <span>{selectedBooth.tier} ({selectedBooth.width}×{selectedBooth.depth}m)</span>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={
+                    selectedBooth.status === 'Available'
+                      ? 'text-[#1D4ED8] font-semibold'
+                      : selectedBooth.status === 'Reserved'
+                        ? 'text-amber-700 font-semibold'
+                        : 'text-emerald-700 font-medium'
+                  }
+                >
+                  {selectedBooth.status === 'Available'
+                    ? t('招商中', 'For Lease')
+                    : selectedBooth.status === 'Reserved'
+                      ? t('意向锁定', 'Reserved')
+                      : t('已入驻', 'Allocated')}
+                </span>
               </div>
               <h2 className="font-display font-bold text-lg text-slate-900 mt-1 truncate">
                 {selectedBooth.companyName}
@@ -550,6 +618,50 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
             {drawerTab === 'overview' && (
               <>
+                {(selectedBooth.status === 'Available' || selectedBooth.status === 'Reserved') && (
+                  <div
+                    className={`p-4 rounded-lg border space-y-2.5 ${
+                      selectedBooth.status === 'Available'
+                        ? 'bg-blue-50/80 border-blue-200'
+                        : 'bg-amber-50/80 border-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`text-xs font-semibold flex items-center gap-1.5 ${
+                          selectedBooth.status === 'Available' ? 'text-[#1D4ED8]' : 'text-amber-800'
+                        }`}
+                      >
+                        <Building2 className="w-4 h-4" />
+                        {selectedBooth.status === 'Available'
+                          ? t('该展位正在招商中', 'Available for Lease')
+                          : t('该展位已意向锁定', 'Reservation Held')}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+                        ¥{selectedBooth.priceAnnual.toLocaleString()}/yr
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-700 leading-relaxed tabular-nums">
+                      {t(
+                        `规划面积 ${Math.round(selectedBooth.width * selectedBooth.depth)}㎡（${selectedBooth.width}×${selectedBooth.depth}m，限高 ${selectedBooth.height}m）。支持独立装修模板、GLB 模型上架与 AI 接待配置。`,
+                        `${Math.round(selectedBooth.width * selectedBooth.depth)}㎡ (${selectedBooth.width}×${selectedBooth.depth}m, max ${selectedBooth.height}m). Supports custom templates, GLB assets, and AI reception.`
+                      )}
+                    </p>
+                    {selectedBooth.status === 'Available' ? (
+                      <button
+                        onClick={() => setReservingBooth(selectedBooth)}
+                        className="w-full py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
+                      >
+                        {t('立即预约占位', 'Reserve This Slot')}
+                      </button>
+                    ) : (
+                      <p className="text-[11px] text-amber-900/90 font-medium">
+                        {t('如需替补候补或申请扩建合并，请在下方提交商务咨询。', 'Submit an inquiry below for waitlist or expansion requests.')}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100">
                   <div>
                     <p className="text-xs text-slate-500">{t('主展品声明式动作', 'Declarative Action')}</p>
@@ -893,6 +1005,15 @@ export const WorldVisitorView: React.FC<WorldVisitorViewProps> = ({
           onClose={() => setActiveVideoRoom(null)}
           onSaveLead={onSubmitLead}
           onUpdateMeetingNotes={onUpdateMeetingNotes}
+        />
+      )}
+
+      {/* Booth Leasing Reservation Modal */}
+      {reservingBooth && (
+        <LeaseReservationModal
+          booth={reservingBooth}
+          onClose={() => setReservingBooth(null)}
+          onConfirm={onReserveBooth}
         />
       )}
     </div>
