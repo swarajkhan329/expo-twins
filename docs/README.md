@@ -17,12 +17,12 @@
 | 编号 | 文件路径 | 核心内容 |
 | :--- | :--- | :--- |
 | 00 | `docs/README.md` | 本索引文件、阅读指南与版本基线 |
-| 01 | `docs/01-system-architecture.md` | 总体系统架构、五层战略模型、四大门户、双引擎统一架构、微服务与模块化单体边界、音视频/Agent 拓扑、商业化与路线图 |
-| 02 | `docs/02-spatial-and-scene-spec.md` | 官方空间层级、右手坐标系基准、展位尺寸体系（S/M/L/XL/Custom）、RBAC 权限边界、Scene Schema 完整规范与 Adapter 转换契约 |
+| 01 | `docs/01-system-architecture.md` | 总体系统架构、五层战略模型、四大门户、双引擎统一架构、Three.js 原型渲染子系统（室外公园、穹顶云层、光束浮尘、AR 预览）、微服务与模块化单体边界、商业化与路线图 |
+| 02 | `docs/02-spatial-and-scene-spec.md` | 官方空间层级（默认 140m×100m 拱顶展馆 + 56m 南向露天广场）、可编辑 `HallSpec` 与双馆合馆折叠规则、右手坐标系基准、展位尺寸体系、占位招商/扩建/合并规则、RBAC 权限边界与 Scene Schema 契约 |
 | 03 | `docs/03-prp-open-ecosystem-spec.md` | `.prp` 资源包容器规范、安全检查、Manifest 校验规则、Creator Kit SDK/CLI、9 阶段认证审核流水线、签名与供应链安全 |
 | 04 | `docs/04-capability-agent-and-api-spec.md` | Runtime Capability API、Grant 默认拒绝模型、声明式交互协议、Agent 三级开放与 Connector Protocol、LiveKit 三种接待模式、REST API `/api/v1/*` |
 | 05 | `docs/05-database-and-security-design.md` | 核心业务库与开放生态库实体设计、ER 关系、约束与索引、多租户隔离、审计日志、版权/分成治理与风险矩阵 |
-| 06 | `docs/06-prototype-design-and-ux.md` | 本次交互原型结构说明、四大工作台体验设计、设计系统规范、V1.0 Definition of Done 与端到端验收场景 |
+| 06 | `docs/06-prototype-design-and-ux.md` | 交互原型结构说明、五大联动工作台、多场馆编辑器、可收起双馆平面导览、自然山脉云层与可调光束浮尘、WebXR AR 模拟放置、设计系统与 V1.0 验收场景 |
 
 ## 机器可读规范与示例（可直接用于校验）
 

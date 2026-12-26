@@ -13,19 +13,20 @@
 | :--- | :--- | :--- |
 | `world` | `id`, `name`, `status`, `active_scene_version` | `PK(id)` |
 | `exhibition` | `id`, `world_id`, `title`, `start_time`, `end_time`, `status` | `FK(world_id)` |
-| `hall` | `id`, `exhibition_id`, `code`, `width`, `height`, `depth` | `UNIQUE(exhibition_id, code)` |
+| `hall` | `id`, `exhibition_id`, `code`, `width`, `height`, `crown_height`, `depth`, `plaza_depth`, `origin_x`, `origin_z`, `enabled` | `UNIQUE(exhibition_id, code)`；支撑双馆合馆折叠 |
 | `space_object` | `id`, `hall_id`, `node_id`, `type`, `transform(JSONB)`, `bounds(JSONB)` | `UNIQUE(hall_id, node_id)` |
-| `booth` | `id`, `hall_id`, `booth_code`, `tier`, `width`, `depth`, `height`, `pos_x`, `pos_z`, `rot_y`, `price_cents` | `UNIQUE(hall_id, booth_code)`；空间 GIST 索引 |
+| `booth` | `id`, `hall_id`, `booth_code`, `zone`, `tier`, `width`, `depth`, `height`, `pos_x`, `pos_z`, `rot_y`, `price_cents` | `UNIQUE(hall_id, booth_code)`；空间 GIST 索引 |
 | `booth_allocation` | `id`, `booth_id`, `exhibitor_id`, `status`, `valid_from`, `valid_to` | 防止同展期重复出租 |
 | `booth_decoration` | `booth_id`, `template_id`, `config(JSONB)`, `updated_at` | 受展位边界校验约束 |
 | `exhibitor` | `id`, `tenant_id`, `company_name`, `industry`, `profile(JSONB)`, `status` | 多租户强制带 `tenant_id` |
 | `product` | `id`, `exhibitor_id`, `sku`, `name`, `specs(JSONB)`, `model_asset_id` | `INDEX(exhibitor_id)` |
-| `agent` | `id`, `exhibitor_id`, `openness_level`, `config(JSONB)`, `status` | 不得明文存储第三方 LLM Key |
+| `agent` | `id`, `exhibitor_id`, `openness_level`, `config(JSONB)`, `status` | 含自定义规则配置；不得明文存储第三方 LLM Key |
 | `agent_knowledge` | `id`, `agent_id`, `doc_id`, `chunk_status`, `updated_at` | 租户向量空间逻辑隔离 |
 | `visitor_session` | `id`, `visitor_id`, `world_id`, `started_at`, `ended_at` | 分析表同步至 ClickHouse |
 | `booth_visit` | `id`, `visitor_id`, `booth_id`, `duration_sec`, `entered_at` | — |
 | `interaction` | `id`, `visitor_id`, `booth_id`, `target_id`, `event_type`, `payload(JSONB)` | — |
 | `business_lead` | `id`, `visitor_id`, `exhibitor_id`, `booth_id`, `intent_summary`, `lead_status`, `source` | `INDEX(exhibitor_id, lead_status)` |
+| `meeting_record` | `id`, `booth_id`, `rep_name`, `scheduled_at`, `topic`, `notes`, `status` | 支持视频室纪要与日程追踪 |
 
 ## 3. 开放生态域实体（Open Ecosystem）
 

@@ -73,7 +73,14 @@ PureExpo 不是传统 VR 展厅或普通线上展会网站，而是定位为面�
 | 能力协议层 | 声明式白名单交互与 `Capability API` | 禁止任意 JS / C# 代码入包 |
 | 引擎适配层 | `Babylon Adapter`（首发）/ `Unity Adapter`（V2.0） | 负责坐标手性、材质/Shader 与物理引擎转换，不改变真实尺寸和锚点语义 |
 
-> **本次原型说明**：当前交互原型前端内置 **Three.js Runtime Adapter**，直接消费标准化的 `PureExpo Scene Schema v1.0`（右手坐标系、Y-up、+Z forward、米制尺寸、四元数朝向），用于无障碍验证官方空间管理、展位边界约束、声明式交互与双引擎解耦架构。生产环境 Phase 1 仍以 **Babylon.js + TypeScript** 为首发渲染引擎基线。
+> **本次原型说明**：当前交互原型前端内置 **Three.js Runtime Adapter**（模块：`src/components/ExhibitionScene3D.tsx`、`src/three/outdoorPark.ts`、`src/three/hallAtmosphere.ts`、`src/three/proceduralTextures.ts`），直接消费标准化的 `PureExpo Scene Schema v1.0`（右手坐标系、Y-up、+Z forward、米制尺寸、四元数朝向），支持：
+> - **多场馆空间折叠（Multi-Hall Campus）**：Hall A 与 Hall B 可单独切换或折叠在同一园区（自动生成玻璃连廊桥接），并支持在场馆编辑器中实时调整建筑尺度与原点偏移；
+> - **自然景观与程序化天空穹顶**：1320m×1320m 园区草坪、南向花岗岩迎宾广场与镜面水景、双环 ridged-fBM 写实山脉（含海拔/坡度顶点着色与大气透视）及 GLSL 双层动态体积云天空穹顶；
+> - **室内大气粒子与体积光束**：每座展馆独立构建 5 跨×3 列共 15 道天窗体积光束、地面柔光斑与最多 920 颗悬浮尘埃粒子，支持强度/密度/飘速/色调实时调节与俯视平面图自动淡出；
+> - **俯视平面图语义标牌与 WebXR AR 预览**：3D 屋顶生成朝北厂商名称与设备图标贴图卡片（`createPlanLabelTexture`），并内置模拟 WebXR AR 空间放置弹窗（`ARPlacementModal`）。
+> - **浏览器持久化**：主业务状态持久化于 `localStorage`（`pureexpo_v4_multihall_campus_state`），光束浮尘参数独立保存于 `pureexpo_atmosphere_v1`。
+>
+> 生产环境 Phase 1 仍以 **Babylon.js + TypeScript** 为首发渲染引擎基线。
 
 ## 4. 建议技术栈（生产基线）
 
